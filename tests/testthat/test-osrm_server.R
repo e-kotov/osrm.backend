@@ -64,16 +64,7 @@ test_that("osrm_start_server launches osrm-routed with correct arguments", {
     }
   )
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -380,16 +371,7 @@ test_that("osrm_start_server accepts dataset_name parameter", {
     }
   )
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -437,16 +419,7 @@ test_that("osrm_start_server handles max size parameters", {
     }
   )
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -485,16 +458,7 @@ test_that("osrm_start_server uses temp file by default for logging", {
   captured_env$captured <- list()
   MockProcess <- create_mock_process(captured_env)
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -532,16 +496,7 @@ test_that("osrm_start_server routes to console when verbose = TRUE", {
   captured_env$captured <- list()
   MockProcess <- create_mock_process(captured_env)
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -580,16 +535,7 @@ test_that("osrm_start_server uses osrm.server.log_file option when set (characte
   captured_env$captured <- list()
   MockProcess <- create_mock_process(captured_env)
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -635,16 +581,7 @@ test_that("osrm_start_server falls back to temp file when list option is used", 
   captured_env$captured <- list()
   MockProcess <- create_mock_process(captured_env)
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -717,16 +654,7 @@ test_that("osrm_start_server reads log file on startup failure", {
     }
   )
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -763,16 +691,7 @@ test_that("verbose = TRUE takes precedence over osrm.server.log_file option", {
   captured_env$captured <- list()
   MockProcess <- create_mock_process(captured_env)
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -814,16 +733,7 @@ test_that("osrm_start_server falls back to temp file for empty string log option
   captured_env$captured <- list()
   MockProcess <- create_mock_process(captured_env)
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -865,16 +775,7 @@ test_that("osrm_start_server falls back to temp file for NA log option", {
   captured_env$captured <- list()
   MockProcess <- create_mock_process(captured_env)
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -915,16 +816,7 @@ test_that("osrm_start_server falls back to temp file for multiple paths log opti
   captured_env$captured <- list()
   MockProcess <- create_mock_process(captured_env)
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -969,16 +861,7 @@ test_that("osrm_start_server falls back to temp file for numeric log option", {
   captured_env$captured <- list()
   MockProcess <- create_mock_process(captured_env)
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -1047,16 +930,7 @@ test_that("osrm_start_server handles log file read errors gracefully during fail
     }
   )
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -1113,16 +987,7 @@ test_that("osrm_start_server handles permission errors when reading log file", {
     }
   )
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
@@ -1185,16 +1050,7 @@ test_that("osrm_start_server handles empty log file during error reporting", {
     }
   )
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {

@@ -81,39 +81,48 @@ test_that("Cross-provider compatibility works for latest versions", {
         next
       }
 
-      opts <- options(osrm.backend.path = dir_ours)
-      server_ours <- osrm_start(
-        job_official$osrm_job_artifact,
-        port = 5001,
-        verbosity = "NONE"
+      res_ours <- withr::with_options(
+        list(osrm.backend.path = dir_ours),
+        {
+          server_ours <- osrm_start(
+            job_official$osrm_job_artifact,
+            port = 5001,
+            verbosity = "NONE"
+          )
+          withr::defer(try(osrm_stop(server_ours, quiet = TRUE), silent = TRUE))
+          Sys.sleep(2)
+          jsonlite::fromJSON(route_url)
+        }
       )
-      Sys.sleep(2)
-      res_ours <- jsonlite::fromJSON(route_url)
-      server_ours$kill()
-      options(opts)
       Sys.sleep(1)
 
       map_ours <- tempfile(fileext = ".osm.pbf")
       file.copy(test_map, map_ours)
 
-      opts <- options(osrm.backend.path = dir_ours)
-      job_ours <- osrm_prepare_graph(
-        map_ours,
-        profile = osrm_find_profile("car.lua"),
-        verbosity = "NONE"
+      job_ours <- withr::with_options(
+        list(osrm.backend.path = dir_ours),
+        osrm_prepare_graph(
+          map_ours,
+          profile = osrm_find_profile("car.lua"),
+          verbosity = "NONE"
+        )
       )
-      options(opts)
 
-      opts <- options(osrm.backend.path = dir_official)
-      server_official <- osrm_start(
-        job_ours$osrm_job_artifact,
-        port = 5001,
-        verbosity = "NONE"
+      res_official <- withr::with_options(
+        list(osrm.backend.path = dir_official),
+        {
+          server_official <- osrm_start(
+            job_ours$osrm_job_artifact,
+            port = 5001,
+            verbosity = "NONE"
+          )
+          withr::defer(
+            try(osrm_stop(server_official, quiet = TRUE), silent = TRUE)
+          )
+          Sys.sleep(2)
+          jsonlite::fromJSON(route_url)
+        }
       )
-      Sys.sleep(2)
-      res_official <- jsonlite::fromJSON(route_url)
-      server_official$kill()
-      options(opts)
 
       expect_equal(res_ours$code, "Ok")
       expect_equal(res_official$code, "Ok")
@@ -197,13 +206,13 @@ test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
           port = port,
           verbosity = "NONE"
         )
-        withr::defer(try(server_ours$kill(), silent = TRUE))
+        withr::defer(try(osrm_stop(server_ours, quiet = TRUE), silent = TRUE))
         Sys.sleep(2)
         res <- jsonlite::fromJSON(sprintf(
           "http://127.0.0.1:%d/route/v1/car/-49.28,-25.44;-49.26,-25.42",
           port
         ))
-        server_ours$kill()
+        osrm_stop(server_ours, quiet = TRUE)
 
         expect_equal(res$code, "Ok")
         expect_gt(nrow(res$routes), 0)

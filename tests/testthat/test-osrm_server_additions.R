@@ -44,16 +44,7 @@ test_that("osrm_start_server triggers hint on version incompatibility", {
     }
   )
 
-  state_env <- asNamespace("osrm.backend")$.osrm_state
-  orig_registry <- state_env$registry
-  orig_session_id <- state_env$session_id
-  on.exit({
-    state_env$registry <- orig_registry
-    state_env$session_id <- orig_session_id
-  }, add = TRUE)
-
-  state_env$registry <- list()
-  state_env$session_id <- "test-session"
+  local_isolated_server_state()
 
   with_mocked_bindings(
     {
