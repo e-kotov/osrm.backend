@@ -37,6 +37,13 @@ ci_build_archive_shim <- function(
     state$latest_tag <- NULL
   }
 
+  lookup_default_latest_tag <- function() {
+    old <- options(osrm.backend.repository = "e-kotov/osrm-binaries")
+    on.exit(options(old), add = TRUE)
+    versions <- osrm_check_available_versions(prereleases = FALSE)
+    if (length(versions) > 0L) versions[[1L]] else ""
+  }
+
   resolve_latest_tag <- function() {
     if (is.character(state$latest_tag) && length(state$latest_tag) == 1L && nzchar(state$latest_tag)) {
       return(state$latest_tag)
@@ -49,10 +56,7 @@ ci_build_archive_shim <- function(
           if (is.function(latest_version_fn)) {
             latest_version_fn()
           } else {
-            old <- options(osrm.backend.repository = "e-kotov/osrm-binaries")
-            on.exit(options(old), add = TRUE)
-            versions <- osrm_check_available_versions(prereleases = FALSE)
-            if (length(versions) > 0L) versions[[1L]] else ""
+            lookup_default_latest_tag()
           }
         },
         error = function(e) {

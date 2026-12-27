@@ -237,6 +237,64 @@ test_that("ci_build_archive_shim retries canary discovery and fails instead of s
   expect_equal(calls_fail, character())
 })
 
+test_that("ci_build_archive_shim default canary lookup retries without clobbering caller repository option", {
+  old_opt <- options(osrm.backend.repository = "custom/caller-repo")
+  on.exit(options(old_opt), add = TRUE)
+
+  seen_repos <- character()
+  lookup_attempts <- 0L
+  calls <- character()
+  fake_download <- function(url, dest_file, max_tries = 3, timeout_seconds = 60) {
+    calls <<- c(calls, url)
+    writeBin(charToRaw(url), dest_file)
+    invisible(dest_file)
+  }
+
+  cache_dir <- tempfile("ci_cache_default_lookup_")
+  d1 <- tempfile(fileext = ".tar.gz")
+  d2 <- tempfile(fileext = ".tar.gz")
+  on.exit(unlink(c(cache_dir, d1, d2), recursive = TRUE), add = TRUE)
+
+  testthat::local_mocked_bindings(
+    osrm_check_available_versions = function(prereleases = FALSE, ...) {
+      lookup_attempts <<- lookup_attempts + 1L
+      seen_repos <<- c(seen_repos, getOption("osrm.backend.repository", ""))
+      if (lookup_attempts == 1L) stop("transient lookup failure", call. = FALSE)
+      c("v26.11.0", "v26.10.0")
+    },
+    .package = "osrm.backend"
+  )
+
+  shim <- ci_build_archive_shim(
+    orig_download = fake_download,
+    mirror_repo = "e-kotov/osrm.backend",
+    mirror_tag = "ci-fixtures",
+    live_canary_latest = TRUE,
+    allow_fallback = FALSE,
+    latest_version_fn = NULL,
+    latest_version_max_tries = 3L,
+    latest_version_retry_delay = 0,
+    cache_dir = cache_dir
+  )
+
+  url_older <- "https://github.com/e-kotov/osrm-binaries/releases/download/v26.10.0/osrm-v26.10.0-linux-x64-Release.tar.gz"
+  url_latest <- "https://github.com/e-kotov/osrm-binaries/releases/download/v26.11.0/osrm-v26.11.0-linux-x64-Release.tar.gz"
+
+  shim(url_older, d1)
+  shim(url_latest, d2)
+
+  expect_equal(lookup_attempts, 2L)
+  expect_equal(seen_repos, c("e-kotov/osrm-binaries", "e-kotov/osrm-binaries"))
+  expect_equal(getOption("osrm.backend.repository"), "custom/caller-repo")
+  expect_equal(
+    calls,
+    c(
+      "https://github.com/e-kotov/osrm.backend/releases/download/ci-fixtures/osrm-v26.10.0-linux-x64-Release.tar.gz",
+      url_latest
+    )
+  )
+})
+
 test_that("tampered fixture archive still fails osrm_install checksum verification offline", {
   seen_urls <- character()
   fake_download <- function(url, dest_file, max_tries = 3, timeout_seconds = 60) {

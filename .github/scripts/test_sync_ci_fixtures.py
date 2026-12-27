@@ -160,7 +160,41 @@ class TestSyncCiFixtures(unittest.TestCase):
             self.assertEqual(attempts["n"], 1)
             self.assertEqual(deleted_ids, [])
 
-    def test_verify_sha256_accepts_match_and_rejects_mismatch(self) -> None:
+    def test_upload_and_verify_reconciles_201_null_size(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "osrm-v26.11.0-linux-x64-Release.tar.gz"
+            payload = b"valid-bytes-null-size-201"
+            p.write_bytes(payload)
+            digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+            expected = {"name": p.name, "size": len(payload), "digest": digest}
+
+            deleted_ids: list[int] = []
+            attempts = {"n": 0}
+
+            def fake_api(url, *, method="GET", **kwargs):
+                if method == "POST":
+                    attempts["n"] += 1
+                    return 201, json.dumps(
+                        {"id": 92, "name": p.name, "state": "uploaded", "size": None, "digest": digest}
+                    ).encode()
+                raise AssertionError(f"Unexpected api_request: {method} {url}")
+
+            with (
+                mock.patch.object(scf, "api_request", side_effect=fake_api),
+                mock.patch.object(
+                    scf,
+                    "fetch_paginated_release_assets",
+                    return_value=[
+                        {"id": 92, "name": p.name, "state": "uploaded", "size": len(payload), "digest": digest}
+                    ],
+                ),
+                mock.patch.object(scf, "delete_release_asset", side_effect=lambda repo, aid, tok: deleted_ids.append(aid)),
+                mock.patch.object(scf.time, "sleep"),
+            ):
+                scf.upload_and_verify_asset("r/t", 1, "https://uploads.github.com/r/t/1/assets{?name}", p, expected, "tok")
+
+            self.assertEqual(attempts["n"], 1)
+            self.assertEqual(deleted_ids, [])
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "test.tar.gz"
             payload = b"osrm-binary-fixture"

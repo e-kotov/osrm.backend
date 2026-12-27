@@ -145,9 +145,14 @@ def collect_source_assets(releases: list[dict[str, Any]]) -> dict[str, dict[str,
 
 
 def asset_matches_expected(existing: dict[str, Any], expected: dict[str, Any]) -> bool:
+    if not isinstance(existing, dict):
+        return False
     if existing.get("state") != "uploaded":
         return False
-    if int(existing.get("size", -1)) != int(expected["size"]):
+    raw_size = existing.get("size")
+    if isinstance(raw_size, bool) or not isinstance(raw_size, int):
+        return False
+    if raw_size != int(expected["size"]):
         return False
     existing_digest = existing.get("digest")
     if not isinstance(existing_digest, str):
