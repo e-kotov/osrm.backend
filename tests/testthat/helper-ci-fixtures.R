@@ -23,6 +23,7 @@ ci_build_archive_shim <- function(
   mirror_repo,
   mirror_tag,
   live_canary_latest = FALSE,
+  allow_fallback = TRUE,
   latest_version_fn = NULL,
   cache_dir = file.path(tempdir(), "osrm_ci_archive_cache"),
   state = new.env(parent = emptyenv())
@@ -72,6 +73,7 @@ ci_build_archive_shim <- function(
     # Reuse archive already fetched earlier in this CI job (avoids double downloads
     # between setup-osrm.R, test-live-integration.R, and test-compatibility.R).
     if (file.exists(cache_file) && isTRUE(file.info(cache_file)$size > 0)) {
+      message(sprintf("[osrm-ci-fixture] local cache hit: %s", parsed$asset))
       ok <- file.copy(cache_file, dest_file, overwrite = TRUE)
       if (!isTRUE(ok)) {
         stop("Failed to copy cached CI archive to destination.", call. = FALSE)
@@ -88,6 +90,7 @@ ci_build_archive_shim <- function(
     on.exit(unlink(part_file), add = TRUE)
 
     if (use_live_canary) {
+      message(sprintf("[osrm-ci-fixture] live canary download: %s/%s", parsed$tag, parsed$asset))
       orig_download(
         url,
         part_file,
@@ -102,6 +105,7 @@ ci_build_archive_shim <- function(
         mirror_tag,
         parsed$asset
       )
+      mirror_err <- NULL
       fetched_from_fixture <- tryCatch(
         {
           orig_download(
@@ -110,14 +114,34 @@ ci_build_archive_shim <- function(
             max_tries = max_tries,
             timeout_seconds = timeout_seconds
           )
+          message(sprintf("[osrm-ci-fixture] mirror hit (%s@%s): %s", mirror_repo, mirror_tag, parsed$asset))
           TRUE
         },
-        error = function(...) {
+        error = function(e) {
+          mirror_err <<- conditionMessage(e)
           unlink(part_file)
           FALSE
         }
       )
       if (!fetched_from_fixture) {
+        if (!isTRUE(allow_fallback)) {
+          stop(
+            sprintf(
+              "[osrm-ci-fixture] mirror download failed for %s (%s) and fallback is disabled",
+              parsed$asset,
+              mirror_err
+            ),
+            call. = FALSE
+          )
+        }
+        warning(
+          sprintf(
+            "[osrm-ci-fixture] mirror fallback to public URL for %s: %s",
+            parsed$asset,
+            mirror_err
+          ),
+          call. = FALSE
+        )
         orig_download(
           url,
           part_file,
@@ -152,12 +176,17 @@ install_ci_archive_shim <- function(env = testthat::teardown_env()) {
     tolower(trimws(Sys.getenv("OSRM_CI_LIVE_CANARY_LATEST", "false"))),
     "true"
   )
+  allow_fallback <- !identical(
+    tolower(trimws(Sys.getenv("OSRM_CI_ARCHIVE_ALLOW_FALLBACK", "true"))),
+    "false"
+  )
   orig_download <- get("download_archive_file", envir = asNamespace("osrm.backend"))
   shim <- ci_build_archive_shim(
     orig_download = orig_download,
     mirror_repo = mirror_repo,
     mirror_tag = mirror_tag,
-    live_canary_latest = live_canary
+    live_canary_latest = live_canary,
+    allow_fallback = allow_fallback
   )
   testthat::local_mocked_bindings(
     download_archive_file = shim,

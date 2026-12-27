@@ -82,7 +82,10 @@ test_that("ci_build_archive_shim falls back to live URL when fixture is missing"
   dest <- tempfile(fileext = ".tar.gz")
   on.exit(unlink(dest), add = TRUE)
 
-  shim(url_new, dest)
+  expect_warning(
+    shim(url_new, dest),
+    "mirror fallback to public URL.*HTTP 404"
+  )
   expect_equal(
     calls,
     c(
@@ -91,6 +94,19 @@ test_that("ci_build_archive_shim falls back to live URL when fixture is missing"
     )
   )
   expect_equal(readLines(dest, warn = FALSE), "live-fallback")
+
+  # When fallback is disabled, mirror failure aborts instead of hitting public URL
+  shim_strict <- ci_build_archive_shim(
+    orig_download = fake_download,
+    mirror_repo = "e-kotov/osrm.backend",
+    mirror_tag = "ci-fixtures",
+    allow_fallback = FALSE,
+    cache_dir = tempfile("ci_cache_strict_")
+  )
+  expect_error(
+    shim_strict(url_new, tempfile(fileext = ".tar.gz")),
+    "fallback is disabled"
+  )
 })
 
 test_that("ci_build_archive_shim live canary downloads latest live once and older versions from fixture", {
@@ -132,8 +148,10 @@ test_that("ci_build_archive_shim live canary downloads latest live once and olde
   )
 })
 
-test_that("tampered fixture archive still fails osrm_install checksum verification", {
+test_that("tampered fixture archive still fails osrm_install checksum verification offline", {
+  seen_urls <- character()
   fake_download <- function(url, dest_file, max_tries = 3, timeout_seconds = 60) {
+    seen_urls <<- c(seen_urls, url)
     writeBin(charToRaw("corrupted-not-a-valid-osrm-archive"), dest_file)
     invisible(dest_file)
   }
@@ -146,10 +164,13 @@ test_that("tampered fixture archive still fails osrm_install checksum verificati
     orig_download = fake_download,
     mirror_repo = "e-kotov/osrm.backend",
     mirror_tag = "ci-fixtures",
+    allow_fallback = FALSE,
     cache_dir = cache_dir
   )
 
   testthat::local_mocked_bindings(
+    get_platform_info = function(...) list(os = "linux", arch = "x64"),
+    osrm_check_available_versions = function(...) c("v99.0.0"),
     download_archive_file = shim,
     get_expected_hash = function(version, platform, ...) {
       paste(rep("0", 64), collapse = "")
@@ -159,7 +180,7 @@ test_that("tampered fixture archive still fails osrm_install checksum verificati
 
   expect_error(
     osrm_install(
-      version = "v26.11.0",
+      version = "v99.0.0",
       dest_dir = dest_dir,
       path_action = "none",
       quiet = TRUE,
@@ -167,5 +188,9 @@ test_that("tampered fixture archive still fails osrm_install checksum verificati
     ),
     "SECURITY ERROR.*checksum does not match",
     ignore.case = TRUE
+  )
+  expect_equal(
+    seen_urls,
+    "https://github.com/e-kotov/osrm.backend/releases/download/ci-fixtures/osrm-v99.0.0-linux-x64-Release.tar.gz"
   )
 })

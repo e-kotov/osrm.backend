@@ -15,8 +15,13 @@ on:
     - cron: '0 0 * * 6'
 
 
+concurrency:
+  group: osrm-live-tests
+  cancel-in-progress: false
+
 jobs:
   sync-ci-fixtures:
+    if: github.repository == 'e-kotov/osrm.backend'
     name: Sync missing OSRM binary fixtures
     runs-on: ubuntu-latest
     permissions:
@@ -36,6 +41,7 @@ jobs:
 
   R-CMD-check:
     needs: sync-ci-fixtures
+    if: always() && (needs.sync-ci-fixtures.result == 'success' || needs.sync-ci-fixtures.result == 'skipped')
     runs-on: ${{ matrix.config.os }}
 
     name: ${{ matrix.config.os }} (${{ matrix.config.r }})
