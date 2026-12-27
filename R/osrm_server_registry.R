@@ -131,7 +131,7 @@
       alive_reg <- list()
       has_alive <- FALSE
       for (entry in reg) {
-        if (!is.null(entry$pid) && .osrm_pid_is_running(entry$pid)) {
+        if (!is.null(entry$pid) && .osrm_pid_is_running(entry$pid, require_osrm = TRUE)) {
           # Mark as external from registry
           entry$is_external_registry <- TRUE 
           alive_reg[[entry$id]] <- entry
@@ -177,7 +177,7 @@
   requireNamespace("ps", quietly = TRUE)
 }
 
-.osrm_pid_is_running <- function(pid) {
+.osrm_pid_is_running <- function(pid, require_osrm = FALSE) {
   pid <- suppressWarnings(as.integer(pid))
   if (is.na(pid) || pid <= 0) {
     return(FALSE)
@@ -188,12 +188,40 @@
     if (inherits(h, "try-error")) {
       return(FALSE)
     }
-    return(tryCatch(ps::ps_is_running(h), error = function(...) FALSE))
+    running <- tryCatch(ps::ps_is_running(h), error = function(...) FALSE)
+    if (!isTRUE(running)) {
+      return(FALSE)
+    }
+    if (isTRUE(require_osrm)) {
+      pname <- tryCatch(ps::ps_name(h), error = function(...) NA_character_)
+      if (is.character(pname) && length(pname) == 1L && !is.na(pname) && nzchar(pname)) {
+        return(grepl("osrm-routed", pname, ignore.case = TRUE))
+      }
+      cmd <- tryCatch(ps::ps_cmdline(h), error = function(...) character())
+      if (length(cmd) > 0L && nzchar(cmd[1])) {
+        return(grepl("osrm-routed", basename(cmd[1]), ignore.case = TRUE))
+      }
+      return(FALSE)
+    }
+    return(TRUE)
   }
 
   # Without ps: best-effort
   if (.Platform$OS.type == "unix" && file.exists("/proc")) {
-    return(dir.exists(file.path("/proc", pid)))
+    if (!dir.exists(file.path("/proc", pid))) {
+      return(FALSE)
+    }
+    if (isTRUE(require_osrm)) {
+      comm <- tryCatch(
+        readLines(file.path("/proc", pid, "comm"), n = 1L, warn = FALSE),
+        error = function(...) character()
+      )
+      if (length(comm) == 1L && nzchar(comm)) {
+        return(grepl("osrm-routed", comm, ignore.case = TRUE))
+      }
+      return(FALSE)
+    }
+    return(TRUE)
   }
   # Conservative fallback (can't reliably check): assume TRUE
   TRUE
@@ -227,10 +255,10 @@
   invisible(TRUE)
 }
 
-.osrm_cleanup_orphans <- function() {
+.osrm_prune_dead_entries <- function() {
   reg <- .osrm_state$registry
   if (!length(reg)) {
-    return(invisible(NULL))
+    return(FALSE)
   }
 
   dead_ids <- character(0)
@@ -240,7 +268,7 @@
     if (!is.null(e$proc) && inherits(e$proc, "process")) {
       alive <- tryCatch(e$proc$is_alive(), error = function(...) FALSE)
     } else if (!is.null(e$pid)) {
-      alive <- .osrm_pid_is_running(e$pid)
+      alive <- .osrm_pid_is_running(e$pid, require_osrm = TRUE)
     }
     if (!alive) dead_ids <- c(dead_ids, nm)
   }
@@ -250,6 +278,13 @@
       reg[[id]] <- NULL
     }
     .osrm_state$registry <- reg
+    return(TRUE)
+  }
+  FALSE
+}
+
+.osrm_cleanup_orphans <- function() {
+  if (.osrm_prune_dead_entries()) {
     .osrm_registry_save()
   }
   invisible(NULL)
@@ -258,6 +293,7 @@
 # Registration API used by osrm_start_server() --------------------------------
 
 .osrm_register <- function(proc, port, prefix, algorithm, log = NULL, input_osm = NULL, profile = NULL, center = NULL) {
+  .osrm_prune_dead_entries()
   ts <- format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC", usetz = FALSE)
   pid <- tryCatch(
     if (!is.null(proc)) proc$get_pid() else NA_integer_,
@@ -329,7 +365,7 @@
         try(e$proc$wait(500), silent = TRUE)
       }
     } else if (!is.null(e$pid)) {
-      if (.osrm_pid_is_running(e$pid)) .osrm_kill_pid(e$pid)
+      if (.osrm_pid_is_running(e$pid, require_osrm = TRUE)) .osrm_kill_pid(e$pid)
     }
   }
   .osrm_state$registry <- list()

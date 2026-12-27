@@ -95,7 +95,7 @@ osrm_servers <- function(include_all = FALSE, output = c("data.frame", "list")) 
         alive_vec[i] <- tryCatch(e$proc$is_alive(), error = function(...) FALSE)
       } else {
         handle_vec[i] <- FALSE
-        alive_vec[i] <- .osrm_pid_is_running(e$pid)
+        alive_vec[i] <- .osrm_pid_is_running(e$pid, require_osrm = TRUE)
       }
     }
     build_df(
@@ -497,7 +497,7 @@ osrm_stop <- function(
             if (!is.null(e$proc) && inherits(e$proc, "process")) {
               tryCatch(e$proc$is_alive(), error = function(...) FALSE)
             } else {
-              .osrm_pid_is_running(e$pid)
+              .osrm_pid_is_running(e$pid, require_osrm = TRUE)
             }
           },
           logical(1)
@@ -523,7 +523,7 @@ osrm_stop <- function(
         stopped <- TRUE
       }
     } else if (!is.null(entry$pid)) {
-      if (.osrm_pid_is_running(entry$pid)) {
+      if (.osrm_pid_is_running(entry$pid, require_osrm = TRUE)) {
         .osrm_kill_pid(entry$pid)
         stopped <- TRUE
       } else {
