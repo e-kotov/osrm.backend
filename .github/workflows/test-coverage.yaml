@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      OSRM_CI_ARCHIVE_MIRROR_REPO: e-kotov/osrm.backend
+      OSRM_CI_ARCHIVE_MIRROR_TAG: ci-fixtures
 
     steps:
       - uses: actions/checkout@v4
