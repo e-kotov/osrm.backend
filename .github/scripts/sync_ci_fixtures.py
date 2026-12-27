@@ -299,15 +299,15 @@ def upload_and_verify_asset(
                 max_retries=1,
             )
             if status in (200, 201):
-                uploaded = json.loads(body.decode("utf-8"))
-                if asset_matches_expected(uploaded, expected):
+                try:
+                    uploaded = json.loads(body.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    uploaded = None
+                if isinstance(uploaded, dict) and asset_matches_expected(uploaded, expected):
                     return
-                if uploaded.get("id"):
-                    delete_release_asset(target_repo, int(uploaded["id"]), token)
-                raise RuntimeError(
-                    f"Uploaded asset {asset_path.name} failed state/size/digest verification: {uploaded!r}"
-                )
-            if status != 422 and status not in (429, 500, 502, 503, 504):
+                # Unreadable or incomplete 200/201 response (e.g., digest missing in upload
+                # response): reconcile against the release asset list before deleting or failing.
+            elif status != 422 and status not in (429, 500, 502, 503, 504):
                 raise RuntimeError(f"Upload failed for {asset_path.name}: HTTP {status} {body!r}")
         except (
             urllib.error.HTTPError,
@@ -318,12 +318,14 @@ def upload_and_verify_asset(
         ):
             pass
 
-        # Ambiguous upload outcome or 422 duplicate: re-list release assets before retrying.
+        # Ambiguous upload outcome (including unreadable/incomplete 200/201, 422, or 5xx):
+        # re-list release assets before deleting or retrying.
         remote_assets = fetch_paginated_release_assets(target_repo, release_id, token)
         matching = [a for a in remote_assets if str(a.get("name")) == asset_path.name]
-        if any(asset_matches_expected(a, expected) for a in matching):
+        valid_match = next((a for a in matching if asset_matches_expected(a, expected)), None)
+        if valid_match is not None:
             for a in matching:
-                if not asset_matches_expected(a, expected) and a.get("id"):
+                if a.get("id") != valid_match.get("id") and a.get("id"):
                     delete_release_asset(target_repo, int(a["id"]), token)
             return
         for a in matching:

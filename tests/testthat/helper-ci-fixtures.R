@@ -25,6 +25,8 @@ ci_build_archive_shim <- function(
   live_canary_latest = FALSE,
   allow_fallback = TRUE,
   latest_version_fn = NULL,
+  latest_version_max_tries = 3L,
+  latest_version_retry_delay = 1,
   cache_dir = file.path(tempdir(), "osrm_ci_archive_cache"),
   state = new.env(parent = emptyenv())
 ) {
@@ -36,24 +38,44 @@ ci_build_archive_shim <- function(
   }
 
   resolve_latest_tag <- function() {
-    if (!is.null(state$latest_tag)) {
+    if (is.character(state$latest_tag) && length(state$latest_tag) == 1L && nzchar(state$latest_tag)) {
       return(state$latest_tag)
     }
-    tag <- tryCatch(
-      {
-        if (is.function(latest_version_fn)) {
-          latest_version_fn()
-        } else {
-          old <- options(osrm.backend.repository = "e-kotov/osrm-binaries")
-          on.exit(options(old), add = TRUE)
-          versions <- osrm_check_available_versions(prereleases = FALSE)
-          if (length(versions) > 0L) versions[[1L]] else ""
+    max_attempts <- max(1L, as.integer(latest_version_max_tries))
+    last_err <- "no stable release versions returned"
+    for (attempt in seq_len(max_attempts)) {
+      tag <- tryCatch(
+        {
+          if (is.function(latest_version_fn)) {
+            latest_version_fn()
+          } else {
+            old <- options(osrm.backend.repository = "e-kotov/osrm-binaries")
+            on.exit(options(old), add = TRUE)
+            versions <- osrm_check_available_versions(prereleases = FALSE)
+            if (length(versions) > 0L) versions[[1L]] else ""
+          }
+        },
+        error = function(e) {
+          last_err <<- conditionMessage(e)
+          ""
         }
-      },
-      error = function(...) ""
+      )
+      if (is.character(tag) && length(tag) == 1L && !is.na(tag) && nzchar(trimws(tag))) {
+        state$latest_tag <- trimws(tag)
+        return(state$latest_tag)
+      }
+      if (attempt < max_attempts && is.numeric(latest_version_retry_delay) && latest_version_retry_delay > 0) {
+        Sys.sleep(latest_version_retry_delay * attempt)
+      }
+    }
+    stop(
+      sprintf(
+        "[osrm-ci-fixture] live canary enabled, but failed to resolve latest release tag after %d attempt(s): %s",
+        max_attempts,
+        last_err
+      ),
+      call. = FALSE
     )
-    state$latest_tag <- if (is.character(tag) && length(tag) == 1L && !is.na(tag)) tag else ""
-    state$latest_tag
   }
 
   function(url, dest_file, max_tries = 3, timeout_seconds = 60) {
@@ -81,10 +103,12 @@ ci_build_archive_shim <- function(
       return(invisible(dest_file))
     }
 
-    use_live_canary <- isTRUE(live_canary_latest) &&
-      nzchar(resolve_latest_tag()) &&
-      identical(parsed$tag, resolve_latest_tag()) &&
-      !(parsed$asset %in% state$canary_done)
+    use_live_canary <- FALSE
+    if (isTRUE(live_canary_latest)) {
+      latest_tag <- resolve_latest_tag()
+      use_live_canary <- identical(parsed$tag, latest_tag) &&
+        !(parsed$asset %in% state$canary_done)
+    }
 
     part_file <- paste0(cache_file, ".part.", Sys.getpid())
     on.exit(unlink(part_file), add = TRUE)

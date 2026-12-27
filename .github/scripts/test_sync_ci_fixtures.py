@@ -90,6 +90,76 @@ class TestSyncCiFixtures(unittest.TestCase):
             self.assertEqual(attempts["n"], 2)
             self.assertEqual(deleted_ids, [77])
 
+    def test_upload_and_verify_reconciles_unreadable_201_response(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "osrm-v26.11.0-linux-x64-Release.tar.gz"
+            payload = b"valid-bytes-unreadable-201"
+            p.write_bytes(payload)
+            digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+            expected = {"name": p.name, "size": len(payload), "digest": digest}
+
+            deleted_ids: list[int] = []
+            attempts = {"n": 0}
+
+            def fake_api(url, *, method="GET", **kwargs):
+                if method == "POST":
+                    attempts["n"] += 1
+                    return 201, b"<html>truncated-gateway-body"
+                raise AssertionError(f"Unexpected api_request: {method} {url}")
+
+            with (
+                mock.patch.object(scf, "api_request", side_effect=fake_api),
+                mock.patch.object(
+                    scf,
+                    "fetch_paginated_release_assets",
+                    return_value=[
+                        {"id": 88, "name": p.name, "state": "uploaded", "size": len(payload), "digest": digest}
+                    ],
+                ),
+                mock.patch.object(scf, "delete_release_asset", side_effect=lambda repo, aid, tok: deleted_ids.append(aid)),
+                mock.patch.object(scf.time, "sleep"),
+            ):
+                scf.upload_and_verify_asset("r/t", 1, "https://uploads.github.com/r/t/1/assets{?name}", p, expected, "tok")
+
+            self.assertEqual(attempts["n"], 1)
+            self.assertEqual(deleted_ids, [])
+
+    def test_upload_and_verify_reconciles_201_missing_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "osrm-v26.11.0-linux-x64-Release.tar.gz"
+            payload = b"valid-bytes-missing-digest-201"
+            p.write_bytes(payload)
+            digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+            expected = {"name": p.name, "size": len(payload), "digest": digest}
+
+            deleted_ids: list[int] = []
+            attempts = {"n": 0}
+
+            def fake_api(url, *, method="GET", **kwargs):
+                if method == "POST":
+                    attempts["n"] += 1
+                    return 201, json.dumps(
+                        {"id": 91, "name": p.name, "state": "uploaded", "size": len(payload), "digest": None}
+                    ).encode()
+                raise AssertionError(f"Unexpected api_request: {method} {url}")
+
+            with (
+                mock.patch.object(scf, "api_request", side_effect=fake_api),
+                mock.patch.object(
+                    scf,
+                    "fetch_paginated_release_assets",
+                    return_value=[
+                        {"id": 91, "name": p.name, "state": "uploaded", "size": len(payload), "digest": digest}
+                    ],
+                ),
+                mock.patch.object(scf, "delete_release_asset", side_effect=lambda repo, aid, tok: deleted_ids.append(aid)),
+                mock.patch.object(scf.time, "sleep"),
+            ):
+                scf.upload_and_verify_asset("r/t", 1, "https://uploads.github.com/r/t/1/assets{?name}", p, expected, "tok")
+
+            self.assertEqual(attempts["n"], 1)
+            self.assertEqual(deleted_ids, [])
+
     def test_verify_sha256_accepts_match_and_rejects_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "test.tar.gz"

@@ -148,6 +148,95 @@ test_that("ci_build_archive_shim live canary downloads latest live once and olde
   )
 })
 
+test_that("ci_build_archive_shim retries canary discovery and fails instead of silently running mirror-only", {
+  # 1. Transient failure recovers on retry and still runs live canary for latest version
+  calls_retry <- character()
+  lookup_attempts <- 0L
+  fake_download_retry <- function(url, dest_file, max_tries = 3, timeout_seconds = 60) {
+    calls_retry <<- c(calls_retry, url)
+    writeBin(charToRaw(url), dest_file)
+    invisible(dest_file)
+  }
+
+  cache_retry <- tempfile("ci_cache_retry_")
+  d1 <- tempfile(fileext = ".tar.gz")
+  d2 <- tempfile(fileext = ".tar.gz")
+  on.exit(unlink(c(cache_retry, d1, d2), recursive = TRUE), add = TRUE)
+
+  shim_retry <- ci_build_archive_shim(
+    orig_download = fake_download_retry,
+    mirror_repo = "e-kotov/osrm.backend",
+    mirror_tag = "ci-fixtures",
+    live_canary_latest = TRUE,
+    allow_fallback = FALSE,
+    latest_version_fn = function() {
+      lookup_attempts <<- lookup_attempts + 1L
+      if (lookup_attempts == 1L) stop("transient 502", call. = FALSE)
+      "v26.11.0"
+    },
+    latest_version_max_tries = 3L,
+    latest_version_retry_delay = 0,
+    cache_dir = cache_retry
+  )
+
+  url_older <- "https://github.com/e-kotov/osrm-binaries/releases/download/v26.10.0/osrm-v26.10.0-linux-x64-Release.tar.gz"
+  url_latest <- "https://github.com/e-kotov/osrm-binaries/releases/download/v26.11.0/osrm-v26.11.0-linux-x64-Release.tar.gz"
+
+  shim_retry(url_older, d1)
+  shim_retry(url_latest, d2)
+
+  expect_equal(lookup_attempts, 2L)
+  expect_equal(
+    calls_retry,
+    c(
+      "https://github.com/e-kotov/osrm.backend/releases/download/ci-fixtures/osrm-v26.10.0-linux-x64-Release.tar.gz",
+      url_latest
+    )
+  )
+
+  # 2. Persistent discovery failure aborts explicitly (never silently falls back to mirror-only)
+  calls_fail <- character()
+  fail_attempts <- 0L
+  fake_download_fail <- function(url, dest_file, max_tries = 3, timeout_seconds = 60) {
+    calls_fail <<- c(calls_fail, url)
+    writeBin(charToRaw(url), dest_file)
+    invisible(dest_file)
+  }
+
+  cache_fail <- tempfile("ci_cache_fail_")
+  d3 <- tempfile(fileext = ".tar.gz")
+  on.exit(unlink(c(cache_fail, d3), recursive = TRUE), add = TRUE)
+
+  shim_fail <- ci_build_archive_shim(
+    orig_download = fake_download_fail,
+    mirror_repo = "e-kotov/osrm.backend",
+    mirror_tag = "ci-fixtures",
+    live_canary_latest = TRUE,
+    allow_fallback = FALSE,
+    latest_version_fn = function() {
+      fail_attempts <<- fail_attempts + 1L
+      stop("GitHub API unreachable", call. = FALSE)
+    },
+    latest_version_max_tries = 2L,
+    latest_version_retry_delay = 0,
+    cache_dir = cache_fail
+  )
+
+  expect_error(
+    shim_fail(url_latest, d3),
+    "failed to resolve latest release tag.*GitHub API unreachable"
+  )
+  expect_equal(fail_attempts, 2L)
+  expect_equal(calls_fail, character())
+  # Failure must not be cached as ""; a subsequent call still attempts discovery and fails
+  expect_error(
+    shim_fail(url_older, d3),
+    "failed to resolve latest release tag"
+  )
+  expect_equal(fail_attempts, 4L)
+  expect_equal(calls_fail, character())
+})
+
 test_that("tampered fixture archive still fails osrm_install checksum verification offline", {
   seen_urls <- character()
   fake_download <- function(url, dest_file, max_tries = 3, timeout_seconds = 60) {
