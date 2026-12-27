@@ -195,6 +195,8 @@ class TestSyncCiFixtures(unittest.TestCase):
 
             self.assertEqual(attempts["n"], 1)
             self.assertEqual(deleted_ids, [])
+
+    def test_verify_sha256_accepts_match_and_rejects_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "test.tar.gz"
             payload = b"osrm-binary-fixture"
