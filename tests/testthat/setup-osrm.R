@@ -2,6 +2,11 @@
 # Windows-specific extraction issues resurface.
 Sys.setenv(OSRM_BACKEND_ALLOW_TAR_WARNINGS = "true")
 
+# In CI runs configured with OSRM_CI_ARCHIVE_MIRROR_REPO/TAG, serve immutable
+# e-kotov/osrm-binaries archives from the mirror fixture release while keeping
+# live API discovery, SHA-256 verification, and optional latest-release canary.
+install_ci_archive_shim(env = testthat::teardown_env())
+
 test_osrm_path <- file.path(tempdir(), "osrm_bin_test")
 
 # Clean up any previous runs to ensure a fresh state

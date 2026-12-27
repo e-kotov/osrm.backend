@@ -1,0 +1,168 @@
+# Test-only shim to serve immutable e-kotov/osrm-binaries archives from a
+# mirror release (ci-fixtures) during osrm.backend CI runs so repeated CI
+# checks do not inflate e-kotov/osrm-binaries download counters.
+#
+# Inactive unless OSRM_CI_ARCHIVE_MIRROR_REPO and OSRM_CI_ARCHIVE_MIRROR_TAG
+# are both set in the environment (never active on CRAN or local user runs).
+
+ci_parse_osrm_binaries_url <- function(url) {
+  if (!is.character(url) || length(url) != 1L || is.na(url)) {
+    return(NULL)
+  }
+  pattern <- "^https://github\\.com/e-kotov/osrm-binaries/releases/download/([^/]+)/([^/?#]+)$"
+  m <- regexec(pattern, url)
+  parts <- regmatches(url, m)[[1]]
+  if (length(parts) != 3L) {
+    return(NULL)
+  }
+  list(tag = parts[[2]], asset = parts[[3]])
+}
+
+ci_build_archive_shim <- function(
+  orig_download,
+  mirror_repo,
+  mirror_tag,
+  live_canary_latest = FALSE,
+  latest_version_fn = NULL,
+  cache_dir = file.path(tempdir(), "osrm_ci_archive_cache"),
+  state = new.env(parent = emptyenv())
+) {
+  if (is.null(state$canary_done)) {
+    state$canary_done <- character()
+  }
+  if (is.null(state$latest_tag)) {
+    state$latest_tag <- NULL
+  }
+
+  resolve_latest_tag <- function() {
+    if (!is.null(state$latest_tag)) {
+      return(state$latest_tag)
+    }
+    tag <- tryCatch(
+      {
+        if (is.function(latest_version_fn)) {
+          latest_version_fn()
+        } else {
+          old <- options(osrm.backend.repository = "e-kotov/osrm-binaries")
+          on.exit(options(old), add = TRUE)
+          versions <- osrm_check_available_versions(prereleases = FALSE)
+          if (length(versions) > 0L) versions[[1L]] else ""
+        }
+      },
+      error = function(...) ""
+    )
+    state$latest_tag <- if (is.character(tag) && length(tag) == 1L && !is.na(tag)) tag else ""
+    state$latest_tag
+  }
+
+  function(url, dest_file, max_tries = 3, timeout_seconds = 60) {
+    parsed <- ci_parse_osrm_binaries_url(url)
+    if (is.null(parsed)) {
+      return(orig_download(
+        url,
+        dest_file,
+        max_tries = max_tries,
+        timeout_seconds = timeout_seconds
+      ))
+    }
+
+    dir.create(cache_dir, showWarnings = FALSE, recursive = TRUE)
+    cache_file <- file.path(cache_dir, parsed$asset)
+
+    # Reuse archive already fetched earlier in this CI job (avoids double downloads
+    # between setup-osrm.R, test-live-integration.R, and test-compatibility.R).
+    if (file.exists(cache_file) && isTRUE(file.info(cache_file)$size > 0)) {
+      ok <- file.copy(cache_file, dest_file, overwrite = TRUE)
+      if (!isTRUE(ok)) {
+        stop("Failed to copy cached CI archive to destination.", call. = FALSE)
+      }
+      return(invisible(dest_file))
+    }
+
+    use_live_canary <- isTRUE(live_canary_latest) &&
+      nzchar(resolve_latest_tag()) &&
+      identical(parsed$tag, resolve_latest_tag()) &&
+      !(parsed$asset %in% state$canary_done)
+
+    part_file <- paste0(cache_file, ".part.", Sys.getpid())
+    on.exit(unlink(part_file), add = TRUE)
+
+    if (use_live_canary) {
+      orig_download(
+        url,
+        part_file,
+        max_tries = max_tries,
+        timeout_seconds = timeout_seconds
+      )
+      state$canary_done <- unique(c(state$canary_done, parsed$asset))
+    } else {
+      fixture_url <- sprintf(
+        "https://github.com/%s/releases/download/%s/%s",
+        mirror_repo,
+        mirror_tag,
+        parsed$asset
+      )
+      fetched_from_fixture <- tryCatch(
+        {
+          orig_download(
+            fixture_url,
+            part_file,
+            max_tries = max_tries,
+            timeout_seconds = timeout_seconds
+          )
+          TRUE
+        },
+        error = function(...) {
+          unlink(part_file)
+          FALSE
+        }
+      )
+      if (!fetched_from_fixture) {
+        orig_download(
+          url,
+          part_file,
+          max_tries = max_tries,
+          timeout_seconds = timeout_seconds
+        )
+      }
+    }
+
+    if (!file.rename(part_file, cache_file)) {
+      ok_cache <- file.copy(part_file, cache_file, overwrite = TRUE)
+      if (!isTRUE(ok_cache)) {
+        stop("Failed to populate local CI archive cache.", call. = FALSE)
+      }
+    }
+    ok_dest <- file.copy(cache_file, dest_file, overwrite = TRUE)
+    if (!isTRUE(ok_dest)) {
+      stop("Failed to copy CI archive to destination.", call. = FALSE)
+    }
+    invisible(dest_file)
+  }
+}
+
+install_ci_archive_shim <- function(env = testthat::teardown_env()) {
+  mirror_repo <- trimws(Sys.getenv("OSRM_CI_ARCHIVE_MIRROR_REPO", ""))
+  mirror_tag <- trimws(Sys.getenv("OSRM_CI_ARCHIVE_MIRROR_TAG", ""))
+  if (!nzchar(mirror_repo) || !nzchar(mirror_tag)) {
+    return(invisible(FALSE))
+  }
+
+  live_canary <- identical(
+    tolower(trimws(Sys.getenv("OSRM_CI_LIVE_CANARY_LATEST", "false"))),
+    "true"
+  )
+  orig_download <- get("download_archive_file", envir = asNamespace("osrm.backend"))
+  shim <- ci_build_archive_shim(
+    orig_download = orig_download,
+    mirror_repo = mirror_repo,
+    mirror_tag = mirror_tag,
+    live_canary_latest = live_canary
+  )
+  testthat::local_mocked_bindings(
+    download_archive_file = shim,
+    .package = "osrm.backend",
+    .env = env
+  )
+  invisible(TRUE)
+}

@@ -16,7 +16,26 @@ on:
 
 
 jobs:
+  sync-ci-fixtures:
+    name: Sync missing OSRM binary fixtures
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync missing archives from e-kotov/osrm-binaries to ci-fixtures
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 -B .github/scripts/sync_ci_fixtures.py \
+            --source-repo e-kotov/osrm-binaries \
+            --target-repo "${GITHUB_REPOSITORY}" \
+            --fixture-tag ci-fixtures
+
   R-CMD-check:
+    needs: sync-ci-fixtures
     runs-on: ${{ matrix.config.os }}
 
     name: ${{ matrix.config.os }} (${{ matrix.config.r }})
@@ -40,6 +59,9 @@ jobs:
       NOT_CRAN: "true"
       PKG_PREFER_BINARIES: true
       OSRM_TEST_RESULTS_FILE: ${{ github.workspace }}/test_results.rds
+      OSRM_CI_ARCHIVE_MIRROR_REPO: e-kotov/osrm.backend
+      OSRM_CI_ARCHIVE_MIRROR_TAG: ci-fixtures
+      OSRM_CI_LIVE_CANARY_LATEST: "true"
 
     steps:
       - uses: actions/checkout@v4

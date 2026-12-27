@@ -19,6 +19,8 @@ jobs:
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       RUN_OSRM_LIVE_TESTS: "true"
+      OSRM_CI_ARCHIVE_MIRROR_REPO: e-kotov/osrm.backend
+      OSRM_CI_ARCHIVE_MIRROR_TAG: ci-fixtures
     permissions:
       contents: read
       issues: write
