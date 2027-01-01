@@ -28,5 +28,5 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
-      - uses: ropensci-review-tools/pkgcheck-action@main
+      - uses: ropensci-review-tools/pkgcheck-action@c7b1a9a3f40843251bd01c9cf4190d26d1f060a3 # v1
         continue-on-error: true
