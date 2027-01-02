@@ -1697,14 +1697,12 @@ read_elf_needed_libs <- function(path) {
         if (
           sh_link < 0 ||
             sh_link >= e_shnum ||
+            sh_size <= 0 ||
+            (sh_size %% dyn_entry_size) != 0 ||
             sh_size > .Machine$integer.max ||
             (sh_offset + sh_size) > file_size
         ) {
           return(NULL)
-        }
-
-        if (sh_size == 0) {
-          next
         }
 
         str_base <- sh_link * e_shentsize
@@ -1735,10 +1733,12 @@ read_elf_needed_libs <- function(path) {
         }
 
         pos <- 0
+        found_null <- FALSE
         while (pos + dyn_entry_size <= length(dyn_bytes)) {
           d_tag <- read_uint(dyn_bytes, pos, field_bytes, little)
           d_val <- read_uint(dyn_bytes, pos + field_bytes, field_bytes, little)
           if (d_tag == 0) {
+            found_null <- TRUE
             break
           }
           if (d_tag == 1) {
@@ -1756,6 +1756,9 @@ read_elf_needed_libs <- function(path) {
             }
           }
           pos <- pos + dyn_entry_size
+        }
+        if (!found_null) {
+          return(NULL)
         }
       }
 
@@ -1782,9 +1785,19 @@ linux_binaries_need_tbb <- function(dest_dir) {
     return(NA)
   }
 
+  libs <- list.files(
+    dest_dir,
+    pattern = "\\.so(\\.[0-9]+)*$",
+    full.names = TRUE,
+    ignore.case = TRUE
+  )
+  libs <- libs[!dir.exists(libs)]
+
+  targets <- unique(c(bins, libs))
+
   any_unparsed <- FALSE
-  for (bin in bins) {
-    needed <- read_elf_needed_libs(bin)
+  for (target in targets) {
+    needed <- read_elf_needed_libs(target)
     if (is.null(needed)) {
       any_unparsed <- TRUE
     } else if (any(grepl("^libtbb", needed, ignore.case = TRUE, useBytes = TRUE))) {

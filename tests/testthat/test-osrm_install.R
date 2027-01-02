@@ -630,7 +630,8 @@ write_synthetic_elf <- function(
   terminate_dynstr = TRUE,
   bad_needed_offset = NULL,
   zero_shnum = FALSE,
-  dyn_size_override = NULL
+  dyn_size_override = NULL,
+  include_dt_null = TRUE
 ) {
   little <- identical(endian, "little")
   pack_uint <- function(val, nbytes) {
@@ -714,7 +715,7 @@ write_synthetic_elf <- function(
         pack_uint(bad_needed_offset, field_bytes)
       )
     }
-    if (!length(past_offsets)) {
+    if (isTRUE(include_dt_null) && !length(past_offsets)) {
       dyn_entries[[length(dyn_entries) + 1L]] <- c(
         pack_uint(0, field_bytes),
         pack_uint(0, field_bytes)
@@ -854,14 +855,16 @@ test_that("read_elf_needed_libs parses ELF variants and rejects invalid files", 
   )
   expect_equal(read_elf_needed_libs(elf64_after_null), "libc.so.6")
 
-  # Entries past sh_size must be ignored (checks exact section size on ELF32 & ELF64)
+  # Entries past sh_size must not be read, and a declared dynamic section
+  # lacking DT_NULL within sh_size must return NULL (checks exact section size
+  # on ELF32 & ELF64).
   elf64_past_size <- write_synthetic_elf(
     file.path(tmp_dir, "elf64_past_size"),
     needed_libs = c("libc.so.6"),
     past_size_libs = c("libtbb.so.12"),
     class = 2L
   )
-  expect_equal(read_elf_needed_libs(elf64_past_size), "libc.so.6")
+  expect_null(read_elf_needed_libs(elf64_past_size))
 
   elf32_past_size <- write_synthetic_elf(
     file.path(tmp_dir, "elf32_past_size"),
@@ -869,7 +872,29 @@ test_that("read_elf_needed_libs parses ELF variants and rejects invalid files", 
     past_size_libs = c("libtbb.so.12"),
     class = 1L
   )
-  expect_equal(read_elf_needed_libs(elf32_past_size), "libc.so.6")
+  expect_null(read_elf_needed_libs(elf32_past_size))
+
+  # Incomplete dynamic sections (size 0, non-multiple size, missing DT_NULL)
+  elf_zero_dyn_size <- write_synthetic_elf(
+    file.path(tmp_dir, "elf_zero_dyn_size"),
+    needed_libs = c("libtbb.so.12"),
+    dyn_size_override = 0
+  )
+  expect_null(read_elf_needed_libs(elf_zero_dyn_size))
+
+  elf_misaligned_dyn_size <- write_synthetic_elf(
+    file.path(tmp_dir, "elf_misaligned_dyn_size"),
+    needed_libs = c("libtbb.so.12"),
+    dyn_size_override = 1
+  )
+  expect_null(read_elf_needed_libs(elf_misaligned_dyn_size))
+
+  elf_no_dt_null <- write_synthetic_elf(
+    file.path(tmp_dir, "elf_no_dt_null"),
+    needed_libs = c("libc.so.6"),
+    include_dt_null = FALSE
+  )
+  expect_null(read_elf_needed_libs(elf_no_dt_null))
 
   # Malformed / truncated / stripped ELF files must return NULL (conservative fallback)
   elf_bad_offset <- write_synthetic_elf(
@@ -950,6 +975,47 @@ test_that("linux_binaries_need_tbb classifies binary directories correctly", {
     bad_needed_offset = 9999
   )
   expect_identical(linux_binaries_need_tbb(malformed_elf_dir), NA)
+
+  incomplete_dyn_dir <- withr::local_tempdir()
+  write_synthetic_elf(
+    file.path(incomplete_dyn_dir, "osrm-routed"),
+    needed_libs = c("libtbb.so.12"),
+    dyn_size_override = 1
+  )
+  expect_identical(linux_binaries_need_tbb(incomplete_dyn_dir), NA)
+
+  bundled_lib_tbb_dir <- withr::local_tempdir()
+  write_synthetic_elf(
+    file.path(bundled_lib_tbb_dir, "osrm-routed"),
+    c("libosrm.so.6", "libc.so.6")
+  )
+  write_synthetic_elf(
+    file.path(bundled_lib_tbb_dir, "libosrm.so.6"),
+    c("libtbb.so.12", "libc.so.6")
+  )
+  expect_true(linux_binaries_need_tbb(bundled_lib_tbb_dir))
+
+  bundled_lib_notbb_dir <- withr::local_tempdir()
+  write_synthetic_elf(
+    file.path(bundled_lib_notbb_dir, "osrm-routed"),
+    c("libosrm.so.6", "libc.so.6")
+  )
+  write_synthetic_elf(
+    file.path(bundled_lib_notbb_dir, "libosrm.so.6"),
+    c("libc.so.6")
+  )
+  expect_false(linux_binaries_need_tbb(bundled_lib_notbb_dir))
+
+  bundled_lib_invalid_dir <- withr::local_tempdir()
+  write_synthetic_elf(
+    file.path(bundled_lib_invalid_dir, "osrm-routed"),
+    c("libc.so.6")
+  )
+  writeLines(
+    "not an elf",
+    file.path(bundled_lib_invalid_dir, "libosrm.so.6")
+  )
+  expect_identical(linux_binaries_need_tbb(bundled_lib_invalid_dir), NA)
 })
 
 test_that("maybe_install_linux_v6_runtime skips TBB fetch when binaries do not link libtbb", {
