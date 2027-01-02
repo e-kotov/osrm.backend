@@ -143,11 +143,10 @@ test_that("Cross-provider compatibility works for latest versions", {
     for (tool in tools) {
       tool_path <- file.path(dir_official, paste0(tool, ext))
       if (!file.exists(tool_path)) {
-        message(sprintf(
-          "Skipping %s because official %s is missing",
-          ver,
-          tool
-        ))
+        expect_true(
+          file.exists(tool_path),
+          info = sprintf("Missing official %s for %s", tool, ver)
+        )
         return(NULL)
       }
       probe <- probe_osrm_tool_version(tool_path)
@@ -269,7 +268,10 @@ test_that("Cross-provider compatibility works for latest versions", {
     tested_any <- TRUE
   }
 
-  skip_if_not(tested_any, "No cross-provider versions could start on this host")
+  skip_if_not(
+    tested_any,
+    "No cross-provider versions could be installed and started on this host; see messages above"
+  )
 })
 
 test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
