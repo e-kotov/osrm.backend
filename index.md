@@ -46,7 +46,6 @@ The official upstream binaries from
 are still available with:
 
 ``` r
-
 osrm_install(osrm_binaries_provider = "official")
 ```
 
@@ -61,7 +60,6 @@ for details.
 Install the latest stable release of `osrm.backend` from CRAN with:
 
 ``` r
-
 install.packages("osrm.backend")
 ```
 
@@ -69,7 +67,6 @@ You can install the development version of `osrm.backend` from R
 Universe with:
 
 ``` r
-
 install.packages('osrm.backend',
  repos = c('https://e-kotov.r-universe.dev', 'https://cloud.r-project.org')
 )
@@ -78,7 +75,6 @@ install.packages('osrm.backend',
 or from [GitHub repo](https://github.com/e-kotov/osrm.backend) with:
 
 ``` r
-
 # install.packages("pak")
 pak::pak("e-kotov/osrm.backend")
 ```

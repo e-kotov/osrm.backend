@@ -82,7 +82,7 @@
 
 
 
-    <div class="cell">
+    <div class="cell" data-original.code="[&quot;knitr::opts_chunk$set(eval = FALSE)&quot;,&quot;library(osrm.backend)&quot;]">
 <div class="sourceCode cell-code" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">knitr</span><span class="fu">::</span><span class="va"><a href="https://rdrr.io/pkg/knitr/man/opts_chunk.html" class="external-link">opts_chunk</a></span><span class="op">$</span><span class="fu">set</span><span class="op">(</span>eval <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/e-kotov/osrm.backend" class="external-link">osrm.backend</a></span><span class="op">)</span></span></code></pre></div>
@@ -98,7 +98,7 @@
 <section class="level2"><h2 id="default-provider">Default provider<a class="anchor" aria-label="anchor" href="#default-provider"></a>
 </h2>
 <p>The default provider downloads from <a href="https://github.com/e-kotov/osrm-binaries" class="external-link"><code>e-kotov/osrm-binaries</code></a>:</p>
-<div class="cell">
+<div class="cell" data-original.code="install_dir &lt;- osrm_install(osrm_binaries_provider = &quot;default&quot;)">
 <div class="sourceCode cell-code" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">install_dir</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/osrm_install.html">osrm_install</a></span><span class="op">(</span>osrm_binaries_provider <span class="op">=</span> <span class="st">"default"</span><span class="op">)</span></span></code></pre></div>
 </div>
@@ -115,7 +115,7 @@
 </section><section class="level2"><h2 id="official-upstream-provider">Official upstream provider<a class="anchor" aria-label="anchor" href="#official-upstream-provider"></a>
 </h2>
 <p>The official provider downloads from <a href="https://github.com/Project-OSRM/osrm-backend" class="external-link"><code>Project-OSRM/osrm-backend</code></a>:</p>
-<div class="cell">
+<div class="cell" data-original.code="install_dir &lt;- osrm_install(osrm_binaries_provider = &quot;official&quot;)">
 <div class="sourceCode cell-code" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">install_dir</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/osrm_install.html">osrm_install</a></span><span class="op">(</span>osrm_binaries_provider <span class="op">=</span> <span class="st">"official"</span><span class="op">)</span></span></code></pre></div>
 </div>
@@ -126,6 +126,7 @@
 <p>The package has a scheduled live integration workflow that downloads, installs, and runs OSRM against a small test map on Linux, Linux arm64, macOS, and Windows.</p>
 <p>The default provider is tested as the main supported provider. The live tests install all available supported versions for each platform, start <code>osrm-routed</code>, prepare a graph, and verify that routing works through both the OSRM HTTP API and, where available, the <a href="https://codeberg.org/riatelab/osrm" class="external-link">osrm</a> R package.</p>
 <!-- Include generated table of auto-tested releases -->
+<div class="cell" data-original.code="[&quot;generated_table &lt;- if (file.exists(&quot;vignettes/generated-tested-versions.md&quot;)) {&quot;,&quot;  &quot;vignettes/generated-tested-versions.md&quot;&quot;,&quot;} else if (file.exists(&quot;generated-tested-versions.md&quot;)) {&quot;,&quot;  &quot;generated-tested-versions.md&quot;&quot;,&quot;} else {&quot;,&quot;  NA_character_&quot;,&quot;}&quot;,&quot;&quot;,&quot;if (!is.na(generated_table)) {&quot;,&quot;  cat(readLines(generated_table), sep = &quot;\n&quot;)&quot;,&quot;} else {&quot;,&quot;  cat(&quot;\n&gt; Auto-tested releases table not available.\n&quot;)&quot;,&quot;}&quot;]">
 <div class="auto-tested-versions">
 <h3>
 Auto-tested OSRM releases (generated)
@@ -194,6 +195,7 @@ v5.27.1 - v26.11.0
 Badge source: <code>badges</code> branch — raw JSON files (e.g. <code>osrm_versions_ubuntu.json</code>).
 </p>
 </div>
+</div>
 <p>The official provider is also exercised through a cross-provider compatibility test where a version is available from both repositories and the official artifact can prepare the test graph. This is intentionally conditional: official upstream artifacts do not behave as a fully portable all-platform provider for this package. If an upstream artifact cannot be installed or cannot prepare the graph on a platform, the compatibility comparison is skipped for that version rather than treated as a failure of the default provider.</p>
 <p>In practice, this means:</p>
 <ul>
@@ -203,12 +205,12 @@ Badge source: <code>badges</code> branch — raw JSON files (e.g. <code>osrm_ve
 </ul></section><section class="level2"><h2 id="which-provider-should-i-use">Which provider should I use?<a class="anchor" aria-label="anchor" href="#which-provider-should-i-use"></a>
 </h2>
 <p>Most users should use the default provider:</p>
-<div class="cell">
+<div class="cell" data-original.code="osrm_install()">
 <div class="sourceCode cell-code" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/osrm_install.html">osrm_install</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
 </div>
 <p>Use the official provider only when you have a specific reason to test or depend on upstream OSRM’s official release artifacts:</p>
-<div class="cell">
+<div class="cell" data-original.code="osrm_install(osrm_binaries_provider = &quot;official&quot;)">
 <div class="sourceCode cell-code" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/osrm_install.html">osrm_install</a></span><span class="op">(</span>osrm_binaries_provider <span class="op">=</span> <span class="st">"official"</span><span class="op">)</span></span></code></pre></div>
 </div>
@@ -222,8 +224,7 @@ Badge source: <code>badges</code> branch — raw JSON files (e.g. <code>osrm_ve
           return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
       }
       // Inspect non-navigation links and adorn them if external
-      window.quartoDecorateExternalLinks = function (root) {
-     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
       for (var i=0; i<links.length; i++) {
         const link = links[i];
         if (!isInternal(link.href)) {
@@ -232,69 +233,8 @@ Badge source: <code>badges</code> branch — raw JSON files (e.g. <code>osrm_ve
           if (link.dataset.originalHref !== undefined) {
             link.href = link.dataset.originalHref;
           }
-          if (!link.classList.contains('no-external-icon')) {
-          }
         }
       }
-      };
-      window.quartoDecorateExternalLinks(window.document);
-    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
-    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
-    const hideOnEscAndFocusOut = {
-      name: 'hideOnEscAndFocusOut',
-      defaultValue: true,
-      fn(instance) {
-        const dismiss = () => {
-          // A show scheduled by the trigger delay would otherwise reopen it
-          instance.clearDelayTimeouts();
-          instance.hide();
-        };
-        const onKeyDown = (event) => {
-          if (event.key !== 'Escape') {
-            return;
-          }
-          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
-          // except an open reveal.js slide menu, which Esc should close too.
-          // The menu handles keys only when its keyboard option is on.
-          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
-            window.Reveal.getConfig().menu?.keyboard !== false;
-          if (!menuHandlesEsc) {
-            event.stopPropagation();
-          }
-          if (instance.popper.contains(window.document.activeElement)) {
-            // Disabled while refocusing so the focus trigger does not reopen it
-            instance.disable();
-            instance.reference.focus();
-            instance.enable();
-          }
-          dismiss();
-        };
-        const onFocusOut = (event) => {
-          const target = event.relatedTarget;
-          if (target && !instance.reference.contains(target) &&
-              !instance.popper.contains(target)) {
-            dismiss();
-          }
-        };
-        // On the trigger too: a click trigger (code-annotations: select) has no
-        // blur handling. Attached for the instance's lifetime so leaving the
-        // trigger also cancels a show still pending on the trigger delay.
-        instance.reference.addEventListener('focusout', onFocusOut);
-        return {
-          onShow() {
-            window.document.addEventListener('keydown', onKeyDown, true);
-            instance.popper.addEventListener('focusout', onFocusOut);
-          },
-          onHide() {
-            window.document.removeEventListener('keydown', onKeyDown, true);
-            instance.popper.removeEventListener('focusout', onFocusOut);
-          },
-          onDestroy() {
-            instance.reference.removeEventListener('focusout', onFocusOut);
-          },
-        };
-      },
-    };
     function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
       const config = {
         allowHTML: true,
@@ -308,7 +248,6 @@ Badge source: <code>badges</code> branch — raw JSON files (e.g. <code>osrm_ve
         interactiveBorder: 10,
         theme: 'light-border',
         placement: 'bottom-start',
-        plugins: [hideOnEscAndFocusOut],
       };
       if (contentFn) {
         config.content = contentFn;
