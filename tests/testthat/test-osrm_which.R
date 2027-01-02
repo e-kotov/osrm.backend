@@ -65,19 +65,18 @@ test_that("resolve_osrm_bin and osrm_find_profile prefer osrm.routed.exec over P
   dir_opt <- withr::local_tempdir()
 
   ext <- if (.Platform$OS.type == "windows") ".exe" else ""
-  routed_name <- paste0("osrm-routed", ext)
-  extract_name <- paste0("osrm-extract", ext)
+  tools <- c("osrm-routed", "osrm-extract", "osrm-partition", "osrm-customize")
+  tool_names <- paste0(tools, ext)
 
   create_stub_install <- function(dir) {
-    routed_bin <- file.path(dir, routed_name)
-    extract_bin <- file.path(dir, extract_name)
+    tool_bins <- file.path(dir, tool_names)
     profile_dir <- file.path(dir, "profiles")
     profile_file <- file.path(profile_dir, "car.lua")
 
     dir.create(profile_dir, recursive = TRUE, showWarnings = FALSE)
-    file.create(routed_bin, extract_bin, profile_file)
+    file.create(c(tool_bins, profile_file))
     if (.Platform$OS.type == "unix") {
-      Sys.chmod(c(routed_bin, extract_bin), mode = "0755")
+      Sys.chmod(tool_bins, mode = "0755")
     }
   }
 
@@ -92,7 +91,7 @@ test_that("resolve_osrm_bin and osrm_find_profile prefer osrm.routed.exec over P
   }
   withr::local_envvar(list(PATH = new_path))
   withr::local_options(list(
-    osrm.routed.exec = file.path(dir_opt, routed_name)
+    osrm.routed.exec = file.path(dir_opt, paste0("osrm-routed", ext))
   ))
 
   norm_path <- function(path) {
@@ -100,14 +99,12 @@ test_that("resolve_osrm_bin and osrm_find_profile prefer osrm.routed.exec over P
     if (.Platform$OS.type == "windows") tolower(out) else out
   }
 
-  expect_equal(
-    norm_path(resolve_osrm_bin("osrm-routed")),
-    norm_path(file.path(dir_opt, routed_name))
-  )
-  expect_equal(
-    norm_path(resolve_osrm_bin("osrm-extract")),
-    norm_path(file.path(dir_opt, extract_name))
-  )
+  for (i in seq_along(tools)) {
+    expect_equal(
+      norm_path(resolve_osrm_bin(tools[[i]])),
+      norm_path(file.path(dir_opt, tool_names[[i]]))
+    )
+  }
   expect_equal(
     norm_path(osrm_find_profile("car.lua")),
     norm_path(file.path(dir_opt, "profiles", "car.lua"))

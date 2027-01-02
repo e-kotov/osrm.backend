@@ -12,32 +12,42 @@ find_installed_osrm_routed <- function(bin_dir) {
 
 expect_resolved_bin_dir <- function(bin_dir) {
   expected_dir <- normalizePath(bin_dir, mustWork = TRUE, winslash = "/")
-  routed_dir <- normalizePath(
-    dirname(resolve_osrm_bin("osrm-routed")),
-    mustWork = TRUE,
-    winslash = "/"
-  )
-  extract_dir <- normalizePath(
-    dirname(resolve_osrm_bin("osrm-extract")),
-    mustWork = TRUE,
-    winslash = "/"
-  )
+  if (.Platform$OS.type == "windows") {
+    expected_dir <- tolower(expected_dir)
+  }
+
+  tools <- c("osrm-routed", "osrm-extract", "osrm-partition", "osrm-customize")
+  for (tool in tools) {
+    tool_dir <- normalizePath(
+      dirname(resolve_osrm_bin(tool)),
+      mustWork = TRUE,
+      winslash = "/"
+    )
+    if (.Platform$OS.type == "windows") {
+      tool_dir <- tolower(tool_dir)
+    }
+    expect_equal(tool_dir, expected_dir)
+  }
+
   profile_path <- normalizePath(
     osrm_find_profile("car.lua"),
     mustWork = TRUE,
     winslash = "/"
   )
-
   if (.Platform$OS.type == "windows") {
-    expected_dir <- tolower(expected_dir)
-    routed_dir <- tolower(routed_dir)
-    extract_dir <- tolower(extract_dir)
     profile_path <- tolower(profile_path)
   }
 
-  expect_equal(routed_dir, expected_dir)
-  expect_equal(extract_dir, expected_dir)
   expect_true(startsWith(profile_path, paste0(expected_dir, "/")))
+}
+
+probe_osrm_tool_version <- function(bin_path) {
+  tryCatch(
+    processx::run(bin_path, "--version", error_on_status = FALSE),
+    error = function(e) {
+      list(status = 1L, stdout = "", stderr = conditionMessage(e))
+    }
+  )
 }
 
 test_that("Cross-provider compatibility works for latest versions", {
@@ -122,6 +132,45 @@ test_that("Cross-provider compatibility works for latest versions", {
 
     routed_official <- find_installed_osrm_routed(dir_official)
 
+    ext <- if (.Platform$OS.type == "windows") ".exe" else ""
+    tools <- c(
+      "osrm-routed",
+      "osrm-extract",
+      "osrm-partition",
+      "osrm-customize"
+    )
+    routed_probe <- NULL
+    for (tool in tools) {
+      tool_path <- file.path(dir_official, paste0(tool, ext))
+      if (!file.exists(tool_path)) {
+        message(sprintf(
+          "Skipping %s because official %s is missing",
+          ver,
+          tool
+        ))
+        return(NULL)
+      }
+      probe <- probe_osrm_tool_version(tool_path)
+      if (!identical(as.integer(probe$status), 0L)) {
+        message(sprintf(
+          "Skipping %s because official %s cannot start on this host: %s",
+          ver,
+          tool,
+          trimws(paste(probe$stdout, probe$stderr))
+        ))
+        return(NULL)
+      }
+      if (tool == "osrm-routed") {
+        routed_probe <- probe
+      }
+    }
+
+    expect_match(
+      paste(routed_probe$stdout, routed_probe$stderr, sep = "\n"),
+      sub("^v", "", ver),
+      fixed = TRUE
+    )
+
     dir_ours <- tempfile()
     dir.create(dir_ours)
     withr::defer(unlink(dir_ours, recursive = TRUE))
@@ -144,33 +193,12 @@ test_that("Cross-provider compatibility works for latest versions", {
       list(osrm.routed.exec = routed_official),
       {
         expect_resolved_bin_dir(dir_official)
-        tryCatch(
-          osrm_prepare_graph(
-            map_official,
-            profile = osrm_find_profile("car.lua"),
-            verbosity = "NONE"
-          ),
-          error = identity
+        osrm_prepare_graph(
+          map_official,
+          profile = osrm_find_profile("car.lua"),
+          verbosity = "NONE"
         )
       }
-    )
-    if (inherits(job_official, "error")) {
-      message(
-        sprintf(
-          "Skipping %s because official binaries cannot prepare the test graph: %s",
-          ver,
-          conditionMessage(job_official)
-        )
-      )
-      return(NULL)
-    }
-    expect_match(
-      paste(
-        system2(routed_official, "--version", stdout = TRUE, stderr = TRUE),
-        collapse = "\n"
-      ),
-      sub("^v", "", ver),
-      fixed = TRUE
     )
 
     res_ours <- query_route_with_binaries(
@@ -198,11 +226,10 @@ test_that("Cross-provider compatibility works for latest versions", {
         )
       }
     )
+    ours_probe <- probe_osrm_tool_version(routed_ours)
+    expect_equal(ours_probe$status, 0L)
     expect_match(
-      paste(
-        system2(routed_ours, "--version", stdout = TRUE, stderr = TRUE),
-        collapse = "\n"
-      ),
+      paste(ours_probe$stdout, ours_probe$stderr, sep = "\n"),
       sub("^v", "", ver),
       fixed = TRUE
     )
@@ -242,7 +269,7 @@ test_that("Cross-provider compatibility works for latest versions", {
     tested_any <- TRUE
   }
 
-  skip_if_not(tested_any, "No cross-provider versions could prepare graphs")
+  skip_if_not(tested_any, "No cross-provider versions could start on this host")
 })
 
 test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
@@ -279,7 +306,7 @@ test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
       !is.na(darwin_version) && darwin_version < 24 && !grepl("^v5\\.", ver)
     ) {
       message(sprintf(
-        "Skipping OSRM %s darwin-x64 on macOS %d (requires Darwin 24+)",
+        "Skipping OSRM %s darwin-x64 on Darwin %d (requires Darwin 24+)",
         ver,
         darwin_version
       ))
@@ -317,16 +344,13 @@ test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
 
       withr::local_options(list(osrm.routed.exec = routed_x64))
       expect_resolved_bin_dir(install_dir)
+      file_res <- processx::run("file", routed_x64, error_on_status = FALSE)
+      expect_equal(file_res$status, 0L)
+      expect_match(file_res$stdout, "x86_64", fixed = TRUE)
+      x64_probe <- probe_osrm_tool_version(routed_x64)
+      expect_equal(x64_probe$status, 0L)
       expect_match(
-        paste(system2("file", routed_x64, stdout = TRUE), collapse = "\n"),
-        "x86_64",
-        fixed = TRUE
-      )
-      expect_match(
-        paste(
-          system2(routed_x64, "--version", stdout = TRUE, stderr = TRUE),
-          collapse = "\n"
-        ),
+        paste(x64_probe$stdout, x64_probe$stderr, sep = "\n"),
         sub("^v", "", ver),
         fixed = TRUE
       )
