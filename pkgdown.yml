@@ -4,7 +4,7 @@ pkgdown_sha: ~
 articles:
   binary-providers: binary-providers.html
   osrm-backend: osrm-backend.html
-last_built: 2027-01-02T10:23Z
+last_built: 2027-01-02T10:42Z
 urls:
   reference: https://www.ekotov.pro/osrm.backend/reference
   article: https://www.ekotov.pro/osrm.backend/articles
