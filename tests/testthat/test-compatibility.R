@@ -50,6 +50,24 @@ probe_osrm_tool_version <- function(bin_path) {
   )
 }
 
+expect_reported_version <- function(probe, ver) {
+  expect_equal(probe$status, 0L)
+  out <- paste(probe$stdout, probe$stderr, sep = "\n")
+  expected <- sub("^v", "", ver)
+  escaped <- gsub(
+    "([.|()\\^{}+$*?\\[\\]\\\\])",
+    "\\\\\\1",
+    expected,
+    perl = TRUE
+  )
+  pattern <- paste0(
+    "(^|[^0-9A-Za-z._-])v?",
+    escaped,
+    "($|[^0-9A-Za-z._-])"
+  )
+  expect_match(out, pattern, perl = TRUE)
+}
+
 test_that("Cross-provider compatibility works for latest versions", {
   skip_if_not(
     identical(Sys.getenv("RUN_OSRM_LIVE_TESTS"), "true"),
@@ -139,16 +157,22 @@ test_that("Cross-provider compatibility works for latest versions", {
       "osrm-partition",
       "osrm-customize"
     )
+    tool_paths <- file.path(dir_official, paste0(tools, ext))
+    missing_tools <- tools[!file.exists(tool_paths)]
+    for (tool in missing_tools) {
+      expect_true(
+        FALSE,
+        info = sprintf("Missing official %s for %s", tool, ver)
+      )
+    }
+    if (length(missing_tools) > 0L) {
+      return(NULL)
+    }
+
     routed_probe <- NULL
-    for (tool in tools) {
-      tool_path <- file.path(dir_official, paste0(tool, ext))
-      if (!file.exists(tool_path)) {
-        expect_true(
-          file.exists(tool_path),
-          info = sprintf("Missing official %s for %s", tool, ver)
-        )
-        return(NULL)
-      }
+    for (i in seq_along(tools)) {
+      tool <- tools[[i]]
+      tool_path <- tool_paths[[i]]
       probe <- probe_osrm_tool_version(tool_path)
       if (!identical(as.integer(probe$status), 0L)) {
         message(sprintf(
@@ -164,11 +188,7 @@ test_that("Cross-provider compatibility works for latest versions", {
       }
     }
 
-    expect_match(
-      paste(routed_probe$stdout, routed_probe$stderr, sep = "\n"),
-      sub("^v", "", ver),
-      fixed = TRUE
-    )
+    expect_reported_version(routed_probe, ver)
 
     dir_ours <- tempfile()
     dir.create(dir_ours)
@@ -226,12 +246,7 @@ test_that("Cross-provider compatibility works for latest versions", {
       }
     )
     ours_probe <- probe_osrm_tool_version(routed_ours)
-    expect_equal(ours_probe$status, 0L)
-    expect_match(
-      paste(ours_probe$stdout, ours_probe$stderr, sep = "\n"),
-      sub("^v", "", ver),
-      fixed = TRUE
-    )
+    expect_reported_version(ours_probe, ver)
 
     res_official <- query_route_with_binaries(
       dir_official,
@@ -350,12 +365,7 @@ test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
       expect_equal(file_res$status, 0L)
       expect_match(file_res$stdout, "x86_64", fixed = TRUE)
       x64_probe <- probe_osrm_tool_version(routed_x64)
-      expect_equal(x64_probe$status, 0L)
-      expect_match(
-        paste(x64_probe$stdout, x64_probe$stderr, sep = "\n"),
-        sub("^v", "", ver),
-        fixed = TRUE
-      )
+      expect_reported_version(x64_probe, ver)
       job_ours <- osrm_prepare_graph(
         version_map,
         profile = osrm_find_profile("car.lua"),
