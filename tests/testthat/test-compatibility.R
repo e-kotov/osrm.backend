@@ -1,3 +1,45 @@
+find_installed_osrm_routed <- function(bin_dir) {
+  routed <- list.files(
+    bin_dir,
+    pattern = "^osrm-routed(\\.exe)?$",
+    full.names = TRUE,
+    recursive = FALSE
+  )
+  routed <- routed[!dir.exists(routed)]
+  expect_length(routed, 1L)
+  normalizePath(routed[[1L]], mustWork = TRUE, winslash = "/")
+}
+
+expect_resolved_bin_dir <- function(bin_dir) {
+  expected_dir <- normalizePath(bin_dir, mustWork = TRUE, winslash = "/")
+  routed_dir <- normalizePath(
+    dirname(resolve_osrm_bin("osrm-routed")),
+    mustWork = TRUE,
+    winslash = "/"
+  )
+  extract_dir <- normalizePath(
+    dirname(resolve_osrm_bin("osrm-extract")),
+    mustWork = TRUE,
+    winslash = "/"
+  )
+  profile_path <- normalizePath(
+    osrm_find_profile("car.lua"),
+    mustWork = TRUE,
+    winslash = "/"
+  )
+
+  if (.Platform$OS.type == "windows") {
+    expected_dir <- tolower(expected_dir)
+    routed_dir <- tolower(routed_dir)
+    extract_dir <- tolower(extract_dir)
+    profile_path <- tolower(profile_path)
+  }
+
+  expect_equal(routed_dir, expected_dir)
+  expect_equal(extract_dir, expected_dir)
+  expect_true(startsWith(profile_path, paste0(expected_dir, "/")))
+}
+
 test_that("Cross-provider compatibility works for latest versions", {
   skip_if_not(
     identical(Sys.getenv("RUN_OSRM_LIVE_TESTS"), "true"),
@@ -34,7 +76,9 @@ test_that("Cross-provider compatibility works for latest versions", {
   withr::defer(Sys.setenv(PATH = old_path))
 
   query_route_with_binaries <- function(bin_dir, artifact, port, route_url) {
-    withr::local_options(list(osrm.backend.path = bin_dir))
+    routed_bin <- find_installed_osrm_routed(bin_dir)
+    withr::local_options(list(osrm.routed.exec = routed_bin))
+    expect_resolved_bin_dir(bin_dir)
     srv <- osrm_start(
       artifact,
       port = port,
@@ -56,6 +100,7 @@ test_that("Cross-provider compatibility works for latest versions", {
           version = ver,
           osrm_binaries_provider = "official",
           dest_dir = dir_official,
+          path_action = "none",
           quiet = TRUE
         )
         TRUE
@@ -75,6 +120,8 @@ test_that("Cross-provider compatibility works for latest versions", {
       return(NULL)
     }
 
+    routed_official <- find_installed_osrm_routed(dir_official)
+
     dir_ours <- tempfile()
     dir.create(dir_ours)
     withr::defer(unlink(dir_ours, recursive = TRUE))
@@ -82,8 +129,10 @@ test_that("Cross-provider compatibility works for latest versions", {
       version = ver,
       osrm_binaries_provider = "default",
       dest_dir = dir_ours,
+      path_action = "none",
       quiet = TRUE
     )
+    routed_ours <- find_installed_osrm_routed(dir_ours)
 
     work_official <- tempfile()
     dir.create(work_official)
@@ -92,15 +141,18 @@ test_that("Cross-provider compatibility works for latest versions", {
     file.copy(test_map, map_official)
 
     job_official <- withr::with_options(
-      list(osrm.backend.path = dir_official),
-      tryCatch(
-        osrm_prepare_graph(
-          map_official,
-          profile = osrm_find_profile("car.lua"),
-          verbosity = "NONE"
-        ),
-        error = identity
-      )
+      list(osrm.routed.exec = routed_official),
+      {
+        expect_resolved_bin_dir(dir_official)
+        tryCatch(
+          osrm_prepare_graph(
+            map_official,
+            profile = osrm_find_profile("car.lua"),
+            verbosity = "NONE"
+          ),
+          error = identity
+        )
+      }
     )
     if (inherits(job_official, "error")) {
       message(
@@ -112,6 +164,14 @@ test_that("Cross-provider compatibility works for latest versions", {
       )
       return(NULL)
     }
+    expect_match(
+      paste(
+        system2(routed_official, "--version", stdout = TRUE, stderr = TRUE),
+        collapse = "\n"
+      ),
+      sub("^v", "", ver),
+      fixed = TRUE
+    )
 
     res_ours <- query_route_with_binaries(
       dir_ours,
@@ -128,12 +188,23 @@ test_that("Cross-provider compatibility works for latest versions", {
     file.copy(test_map, map_ours)
 
     job_ours <- withr::with_options(
-      list(osrm.backend.path = dir_ours),
-      osrm_prepare_graph(
-        map_ours,
-        profile = osrm_find_profile("car.lua"),
-        verbosity = "NONE"
-      )
+      list(osrm.routed.exec = routed_ours),
+      {
+        expect_resolved_bin_dir(dir_ours)
+        osrm_prepare_graph(
+          map_ours,
+          profile = osrm_find_profile("car.lua"),
+          verbosity = "NONE"
+        )
+      }
+    )
+    expect_match(
+      paste(
+        system2(routed_ours, "--version", stdout = TRUE, stderr = TRUE),
+        collapse = "\n"
+      ),
+      sub("^v", "", ver),
+      fixed = TRUE
     )
 
     res_official <- query_route_with_binaries(
@@ -201,7 +272,20 @@ test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
   x64_versions <- osrm_check_available_versions(prereleases = TRUE)
   skip_if_not(length(x64_versions) > 0, "No OSRM darwin-x64 releases available")
 
+  darwin_version <- as.integer(gsub("\\..*", "", Sys.info()[["release"]]))
+
   for (ver in x64_versions) {
+    if (
+      !is.na(darwin_version) && darwin_version < 24 && !grepl("^v5\\.", ver)
+    ) {
+      message(sprintf(
+        "Skipping OSRM %s darwin-x64 on macOS %d (requires Darwin 24+)",
+        ver,
+        darwin_version
+      ))
+      next
+    }
+
     local({
       message(sprintf("\n>>> ROSETTA TEST: OSRM %s darwin-x64 <<<", ver))
 
@@ -223,13 +307,29 @@ test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
         quiet = TRUE
       )
 
+      routed_x64 <- find_installed_osrm_routed(install_dir)
+
       work_dir <- tempfile()
       dir.create(work_dir)
       withr::defer(unlink(work_dir, recursive = TRUE))
       version_map <- file.path(work_dir, "monaco.osm.pbf")
       file.copy(test_map, version_map)
 
-      withr::local_options(list(osrm.backend.path = install_dir))
+      withr::local_options(list(osrm.routed.exec = routed_x64))
+      expect_resolved_bin_dir(install_dir)
+      expect_match(
+        paste(system2("file", routed_x64, stdout = TRUE), collapse = "\n"),
+        "x86_64",
+        fixed = TRUE
+      )
+      expect_match(
+        paste(
+          system2(routed_x64, "--version", stdout = TRUE, stderr = TRUE),
+          collapse = "\n"
+        ),
+        sub("^v", "", ver),
+        fixed = TRUE
+      )
       job_ours <- osrm_prepare_graph(
         version_map,
         profile = osrm_find_profile("car.lua"),

@@ -59,3 +59,57 @@ test_that("osrm_which respects osrm.routed.exec option", {
     "Cannot find '.*osrm-routed-fake'"
   )
 })
+
+test_that("resolve_osrm_bin and osrm_find_profile prefer osrm.routed.exec over PATH", {
+  dir_path <- withr::local_tempdir()
+  dir_opt <- withr::local_tempdir()
+
+  ext <- if (.Platform$OS.type == "windows") ".exe" else ""
+  routed_name <- paste0("osrm-routed", ext)
+  extract_name <- paste0("osrm-extract", ext)
+
+  create_stub_install <- function(dir) {
+    routed_bin <- file.path(dir, routed_name)
+    extract_bin <- file.path(dir, extract_name)
+    profile_dir <- file.path(dir, "profiles")
+    profile_file <- file.path(profile_dir, "car.lua")
+
+    dir.create(profile_dir, recursive = TRUE, showWarnings = FALSE)
+    file.create(routed_bin, extract_bin, profile_file)
+    if (.Platform$OS.type == "unix") {
+      Sys.chmod(c(routed_bin, extract_bin), mode = "0755")
+    }
+  }
+
+  create_stub_install(dir_path)
+  create_stub_install(dir_opt)
+
+  old_path <- Sys.getenv("PATH")
+  new_path <- if (nzchar(old_path)) {
+    paste(dir_path, old_path, sep = .Platform$path.sep)
+  } else {
+    dir_path
+  }
+  withr::local_envvar(list(PATH = new_path))
+  withr::local_options(list(
+    osrm.routed.exec = file.path(dir_opt, routed_name)
+  ))
+
+  norm_path <- function(path) {
+    out <- normalizePath(path, mustWork = TRUE, winslash = "/")
+    if (.Platform$OS.type == "windows") tolower(out) else out
+  }
+
+  expect_equal(
+    norm_path(resolve_osrm_bin("osrm-routed")),
+    norm_path(file.path(dir_opt, routed_name))
+  )
+  expect_equal(
+    norm_path(resolve_osrm_bin("osrm-extract")),
+    norm_path(file.path(dir_opt, extract_name))
+  )
+  expect_equal(
+    norm_path(osrm_find_profile("car.lua")),
+    norm_path(file.path(dir_opt, "profiles", "car.lua"))
+  )
+})
