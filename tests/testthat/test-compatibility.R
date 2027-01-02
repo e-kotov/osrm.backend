@@ -1,3 +1,73 @@
+find_installed_osrm_routed <- function(bin_dir) {
+  routed <- list.files(
+    bin_dir,
+    pattern = "^osrm-routed(\\.exe)?$",
+    full.names = TRUE,
+    recursive = FALSE
+  )
+  routed <- routed[!dir.exists(routed)]
+  expect_length(routed, 1L)
+  normalizePath(routed[[1L]], mustWork = TRUE, winslash = "/")
+}
+
+expect_resolved_bin_dir <- function(bin_dir) {
+  expected_dir <- normalizePath(bin_dir, mustWork = TRUE, winslash = "/")
+  if (.Platform$OS.type == "windows") {
+    expected_dir <- tolower(expected_dir)
+  }
+
+  tools <- c("osrm-routed", "osrm-extract", "osrm-partition", "osrm-customize")
+  for (tool in tools) {
+    tool_dir <- normalizePath(
+      dirname(resolve_osrm_bin(tool)),
+      mustWork = TRUE,
+      winslash = "/"
+    )
+    if (.Platform$OS.type == "windows") {
+      tool_dir <- tolower(tool_dir)
+    }
+    expect_equal(tool_dir, expected_dir)
+  }
+
+  profile_path <- normalizePath(
+    osrm_find_profile("car.lua"),
+    mustWork = TRUE,
+    winslash = "/"
+  )
+  if (.Platform$OS.type == "windows") {
+    profile_path <- tolower(profile_path)
+  }
+
+  expect_true(startsWith(profile_path, paste0(expected_dir, "/")))
+}
+
+probe_osrm_tool_version <- function(bin_path) {
+  tryCatch(
+    processx::run(bin_path, "--version", error_on_status = FALSE),
+    error = function(e) {
+      list(status = 1L, stdout = "", stderr = conditionMessage(e))
+    }
+  )
+}
+
+expect_reported_version <- function(probe, ver) {
+  expect_equal(probe$status, 0L)
+  out <- paste(probe$stdout, probe$stderr, sep = "\n")
+  expected <- sub("^v", "", ver)
+  escaped <- gsub(
+    "([.|()\\^{}+$*?\\[\\]\\\\])",
+    "\\\\\\1",
+    expected,
+    perl = TRUE
+  )
+  pattern <- paste0(
+    "(^|[^0-9A-Za-z._-])v?",
+    escaped,
+    "($|[^0-9A-Za-z._-])"
+  )
+  expect_match(out, pattern, perl = TRUE)
+}
+
 test_that("Cross-provider compatibility works for latest versions", {
   skip_if_not(
     identical(Sys.getenv("RUN_OSRM_LIVE_TESTS"), "true"),
@@ -34,7 +104,9 @@ test_that("Cross-provider compatibility works for latest versions", {
   withr::defer(Sys.setenv(PATH = old_path))
 
   query_route_with_binaries <- function(bin_dir, artifact, port, route_url) {
-    withr::local_options(list(osrm.backend.path = bin_dir))
+    routed_bin <- find_installed_osrm_routed(bin_dir)
+    withr::local_options(list(osrm.routed.exec = routed_bin))
+    expect_resolved_bin_dir(bin_dir)
     srv <- osrm_start(
       artifact,
       port = port,
@@ -56,6 +128,7 @@ test_that("Cross-provider compatibility works for latest versions", {
           version = ver,
           osrm_binaries_provider = "official",
           dest_dir = dir_official,
+          path_action = "none",
           quiet = TRUE
         )
         TRUE
@@ -75,6 +148,48 @@ test_that("Cross-provider compatibility works for latest versions", {
       return(NULL)
     }
 
+    routed_official <- find_installed_osrm_routed(dir_official)
+
+    ext <- if (.Platform$OS.type == "windows") ".exe" else ""
+    tools <- c(
+      "osrm-routed",
+      "osrm-extract",
+      "osrm-partition",
+      "osrm-customize"
+    )
+    tool_paths <- file.path(dir_official, paste0(tools, ext))
+    missing_tools <- tools[!file.exists(tool_paths)]
+    for (tool in missing_tools) {
+      expect_true(
+        FALSE,
+        info = sprintf("Missing official %s for %s", tool, ver)
+      )
+    }
+    if (length(missing_tools) > 0L) {
+      return(NULL)
+    }
+
+    routed_probe <- NULL
+    for (i in seq_along(tools)) {
+      tool <- tools[[i]]
+      tool_path <- tool_paths[[i]]
+      probe <- probe_osrm_tool_version(tool_path)
+      if (!identical(as.integer(probe$status), 0L)) {
+        message(sprintf(
+          "Skipping %s because official %s cannot start on this host: %s",
+          ver,
+          tool,
+          trimws(paste(probe$stdout, probe$stderr))
+        ))
+        return(NULL)
+      }
+      if (tool == "osrm-routed") {
+        routed_probe <- probe
+      }
+    }
+
+    expect_reported_version(routed_probe, ver)
+
     dir_ours <- tempfile()
     dir.create(dir_ours)
     withr::defer(unlink(dir_ours, recursive = TRUE))
@@ -82,8 +197,10 @@ test_that("Cross-provider compatibility works for latest versions", {
       version = ver,
       osrm_binaries_provider = "default",
       dest_dir = dir_ours,
+      path_action = "none",
       quiet = TRUE
     )
+    routed_ours <- find_installed_osrm_routed(dir_ours)
 
     work_official <- tempfile()
     dir.create(work_official)
@@ -92,26 +209,16 @@ test_that("Cross-provider compatibility works for latest versions", {
     file.copy(test_map, map_official)
 
     job_official <- withr::with_options(
-      list(osrm.backend.path = dir_official),
-      tryCatch(
+      list(osrm.routed.exec = routed_official),
+      {
+        expect_resolved_bin_dir(dir_official)
         osrm_prepare_graph(
           map_official,
           profile = osrm_find_profile("car.lua"),
           verbosity = "NONE"
-        ),
-        error = identity
-      )
-    )
-    if (inherits(job_official, "error")) {
-      message(
-        sprintf(
-          "Skipping %s because official binaries cannot prepare the test graph: %s",
-          ver,
-          conditionMessage(job_official)
         )
-      )
-      return(NULL)
-    }
+      }
+    )
 
     res_ours <- query_route_with_binaries(
       dir_ours,
@@ -128,13 +235,18 @@ test_that("Cross-provider compatibility works for latest versions", {
     file.copy(test_map, map_ours)
 
     job_ours <- withr::with_options(
-      list(osrm.backend.path = dir_ours),
-      osrm_prepare_graph(
-        map_ours,
-        profile = osrm_find_profile("car.lua"),
-        verbosity = "NONE"
-      )
+      list(osrm.routed.exec = routed_ours),
+      {
+        expect_resolved_bin_dir(dir_ours)
+        osrm_prepare_graph(
+          map_ours,
+          profile = osrm_find_profile("car.lua"),
+          verbosity = "NONE"
+        )
+      }
     )
+    ours_probe <- probe_osrm_tool_version(routed_ours)
+    expect_reported_version(ours_probe, ver)
 
     res_official <- query_route_with_binaries(
       dir_official,
@@ -171,7 +283,10 @@ test_that("Cross-provider compatibility works for latest versions", {
     tested_any <- TRUE
   }
 
-  skip_if_not(tested_any, "No cross-provider versions could prepare graphs")
+  skip_if_not(
+    tested_any,
+    "No cross-provider versions could be installed and started on this host; see messages above"
+  )
 })
 
 test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
@@ -201,7 +316,20 @@ test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
   x64_versions <- osrm_check_available_versions(prereleases = TRUE)
   skip_if_not(length(x64_versions) > 0, "No OSRM darwin-x64 releases available")
 
+  darwin_version <- as.integer(gsub("\\..*", "", Sys.info()[["release"]]))
+
   for (ver in x64_versions) {
+    if (
+      !is.na(darwin_version) && darwin_version < 24 && !grepl("^v5\\.", ver)
+    ) {
+      message(sprintf(
+        "Skipping OSRM %s darwin-x64 on Darwin %d (requires Darwin 24+)",
+        ver,
+        darwin_version
+      ))
+      next
+    }
+
     local({
       message(sprintf("\n>>> ROSETTA TEST: OSRM %s darwin-x64 <<<", ver))
 
@@ -223,13 +351,21 @@ test_that("OSRM darwin-x64 releases run under Rosetta on Apple Silicon", {
         quiet = TRUE
       )
 
+      routed_x64 <- find_installed_osrm_routed(install_dir)
+
       work_dir <- tempfile()
       dir.create(work_dir)
       withr::defer(unlink(work_dir, recursive = TRUE))
       version_map <- file.path(work_dir, "monaco.osm.pbf")
       file.copy(test_map, version_map)
 
-      withr::local_options(list(osrm.backend.path = install_dir))
+      withr::local_options(list(osrm.routed.exec = routed_x64))
+      expect_resolved_bin_dir(install_dir)
+      file_res <- processx::run("file", routed_x64, error_on_status = FALSE)
+      expect_equal(file_res$status, 0L)
+      expect_match(file_res$stdout, "x86_64", fixed = TRUE)
+      x64_probe <- probe_osrm_tool_version(routed_x64)
+      expect_reported_version(x64_probe, ver)
       job_ours <- osrm_prepare_graph(
         version_map,
         profile = osrm_find_profile("car.lua"),
