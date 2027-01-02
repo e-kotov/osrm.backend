@@ -619,6 +619,241 @@ test_that("maybe_install_linux_v6_runtime only runs on Linux for v6+", {
   )
 })
 
+write_synthetic_elf <- function(
+  path,
+  needed_libs = character(),
+  class = 2L,
+  endian = "little"
+) {
+  little <- identical(endian, "little")
+  pack_uint <- function(val, nbytes) {
+    bytes <- raw(nbytes)
+    rem <- as.numeric(val)
+    for (i in seq_len(nbytes)) {
+      bytes[i] <- as.raw(rem %% 256)
+      rem <- floor(rem / 256)
+    }
+    if (little) bytes else rev(bytes)
+  }
+
+  hdr_size <- if (class == 2L) 64L else 52L
+  sh_size_each <- if (class == 2L) 64L else 40L
+  field_bytes <- if (class == 2L) 8L else 4L
+  off_pos <- if (class == 2L) 24L else 16L
+  size_pos <- if (class == 2L) 32L else 20L
+  link_pos <- if (class == 2L) 40L else 24L
+
+  make_sh <- function(sh_type, sh_offset = 0, sh_size = 0, sh_link = 0) {
+    sh <- raw(sh_size_each)
+    sh[5L:8L] <- pack_uint(sh_type, 4L)
+    sh[(off_pos + 1L):(off_pos + field_bytes)] <- pack_uint(
+      sh_offset,
+      field_bytes
+    )
+    sh[(size_pos + 1L):(size_pos + field_bytes)] <- pack_uint(
+      sh_size,
+      field_bytes
+    )
+    sh[(link_pos + 1L):(link_pos + 4L)] <- pack_uint(sh_link, 4L)
+    sh
+  }
+
+  if (is.null(needed_libs)) {
+    body <- raw(0)
+    sh_table <- make_sh(0)
+    shnum <- 1L
+  } else {
+    dynstr <- as.raw(0x00)
+    offsets <- numeric(length(needed_libs))
+    for (i in seq_along(needed_libs)) {
+      offsets[i] <- length(dynstr)
+      dynstr <- c(dynstr, charToRaw(needed_libs[i]), as.raw(0x00))
+    }
+
+    # Include a high-bit tag (DT_GNU_HASH = 0x6ffffef5) before DT_NEEDED entries
+    # to confirm unsigned tag decoding does not misinterpret it as DT_NULL/DT_NEEDED.
+    dyn_entries <- list(
+      c(pack_uint(1879047925, field_bytes), pack_uint(0, field_bytes))
+    )
+    for (off in offsets) {
+      dyn_entries[[length(dyn_entries) + 1L]] <- c(
+        pack_uint(1, field_bytes),
+        pack_uint(off, field_bytes)
+      )
+    }
+    dyn_entries[[length(dyn_entries) + 1L]] <- c(
+      pack_uint(0, field_bytes),
+      pack_uint(0, field_bytes)
+    )
+    dyn_bytes <- unlist(dyn_entries, use.names = FALSE)
+
+    dynstr_off <- hdr_size
+    dyn_off <- dynstr_off + length(dynstr)
+    body <- c(dynstr, dyn_bytes)
+    sh_table <- c(
+      make_sh(0),
+      make_sh(6, sh_offset = dyn_off, sh_size = length(dyn_bytes), sh_link = 2),
+      make_sh(3, sh_offset = dynstr_off, sh_size = length(dynstr), sh_link = 0)
+    )
+    shnum <- 3L
+  }
+
+  shoff <- hdr_size + length(body)
+  hdr <- raw(hdr_size)
+  hdr[1L:4L] <- as.raw(c(0x7f, 0x45, 0x4c, 0x46))
+  hdr[5L] <- as.raw(class)
+  hdr[6L] <- as.raw(if (little) 1L else 2L)
+  hdr[7L] <- as.raw(1L)
+
+  if (class == 2L) {
+    hdr[41L:48L] <- pack_uint(shoff, 8L)
+    hdr[59L:60L] <- pack_uint(sh_size_each, 2L)
+    hdr[61L:62L] <- pack_uint(shnum, 2L)
+  } else {
+    hdr[33L:36L] <- pack_uint(shoff, 4L)
+    hdr[47L:48L] <- pack_uint(sh_size_each, 2L)
+    hdr[49L:50L] <- pack_uint(shnum, 2L)
+  }
+
+  con <- file(path, "wb")
+  on.exit(close(con), add = TRUE)
+  writeBin(c(hdr, body, sh_table), con)
+  invisible(path)
+}
+
+test_that("read_elf_needed_libs parses ELF variants and rejects invalid files", {
+  tmp_dir <- withr::local_tempdir()
+
+  elf64_tbb <- write_synthetic_elf(
+    file.path(tmp_dir, "elf64_tbb"),
+    c("libtbb.so.12", "libc.so.6"),
+    class = 2L,
+    endian = "little"
+  )
+  expect_equal(read_elf_needed_libs(elf64_tbb), c("libtbb.so.12", "libc.so.6"))
+
+  elf64_notbb <- write_synthetic_elf(
+    file.path(tmp_dir, "elf64_notbb"),
+    c("libm.so.6", "libstdc++.so.6", "libc.so.6"),
+    class = 2L,
+    endian = "little"
+  )
+  expect_equal(
+    read_elf_needed_libs(elf64_notbb),
+    c("libm.so.6", "libstdc++.so.6", "libc.so.6")
+  )
+
+  elf64_static <- write_synthetic_elf(
+    file.path(tmp_dir, "elf64_static"),
+    needed_libs = NULL,
+    class = 2L,
+    endian = "little"
+  )
+  expect_equal(read_elf_needed_libs(elf64_static), character(0))
+
+  elf32_le <- write_synthetic_elf(
+    file.path(tmp_dir, "elf32_le"),
+    c("libtbbmalloc.so.2", "libc.so.6"),
+    class = 1L,
+    endian = "little"
+  )
+  expect_equal(
+    read_elf_needed_libs(elf32_le),
+    c("libtbbmalloc.so.2", "libc.so.6")
+  )
+
+  elf64_be <- write_synthetic_elf(
+    file.path(tmp_dir, "elf64_be"),
+    c("libtbb.so.12", "libc.so.6"),
+    class = 2L,
+    endian = "big"
+  )
+  expect_equal(read_elf_needed_libs(elf64_be), c("libtbb.so.12", "libc.so.6"))
+
+  not_elf <- file.path(tmp_dir, "not_elf.txt")
+  writeLines("not an elf binary", not_elf)
+  expect_null(read_elf_needed_libs(not_elf))
+  expect_null(read_elf_needed_libs(file.path(tmp_dir, "does_not_exist")))
+})
+
+test_that("linux_binaries_need_tbb classifies binary directories correctly", {
+  tbb_dir <- withr::local_tempdir()
+  write_synthetic_elf(file.path(tbb_dir, "osrm-routed"), c("libtbb.so.12"))
+  expect_true(linux_binaries_need_tbb(tbb_dir))
+
+  notbb_dir <- withr::local_tempdir()
+  write_synthetic_elf(file.path(notbb_dir, "osrm-routed"), c("libc.so.6"))
+  write_synthetic_elf(file.path(notbb_dir, "osrm-extract"), c("libm.so.6"))
+  expect_false(linux_binaries_need_tbb(notbb_dir))
+
+  static_dir <- withr::local_tempdir()
+  write_synthetic_elf(file.path(static_dir, "osrm-routed"), needed_libs = NULL)
+  expect_false(linux_binaries_need_tbb(static_dir))
+
+  mixed_dir <- withr::local_tempdir()
+  write_synthetic_elf(file.path(mixed_dir, "osrm-routed"), c("libc.so.6"))
+  write_synthetic_elf(file.path(mixed_dir, "osrm-extract"), c("libtbb.so.12"))
+  expect_true(linux_binaries_need_tbb(mixed_dir))
+
+  empty_dir <- withr::local_tempdir()
+  expect_identical(linux_binaries_need_tbb(empty_dir), NA)
+
+  invalid_dir <- withr::local_tempdir()
+  writeLines("not an elf", file.path(invalid_dir, "osrm-routed"))
+  expect_identical(linux_binaries_need_tbb(invalid_dir), NA)
+})
+
+test_that("maybe_install_linux_v6_runtime skips TBB fetch when binaries do not link libtbb", {
+  withr::local_options(
+    list(osrm.backend.repository = "Project-OSRM/osrm-backend")
+  )
+
+  calls <- 0L
+  testthat::local_mocked_bindings(
+    ensure_linux_tbb_runtime = function(dest_dir, platform, quiet = FALSE) {
+      calls <<- calls + 1L
+      invisible(dest_dir)
+    }
+  )
+
+  static_tbb_dir <- withr::local_tempdir()
+  write_synthetic_elf(
+    file.path(static_tbb_dir, "osrm-routed"),
+    c("libm.so.6", "libstdc++.so.6", "libc.so.6")
+  )
+  maybe_install_linux_v6_runtime(
+    "v26.10.0",
+    list(os = "linux", arch = "arm64"),
+    static_tbb_dir
+  )
+  maybe_install_linux_v6_runtime(
+    "v26.10.0",
+    list(os = "linux", arch = "x64"),
+    static_tbb_dir
+  )
+  expect_equal(calls, 0L)
+
+  dyn_tbb_dir <- withr::local_tempdir()
+  write_synthetic_elf(
+    file.path(dyn_tbb_dir, "osrm-routed"),
+    c("libtbb.so.12", "libc.so.6")
+  )
+  maybe_install_linux_v6_runtime(
+    "v6.0.0",
+    list(os = "linux", arch = "x64"),
+    dyn_tbb_dir
+  )
+  expect_equal(calls, 1L)
+
+  empty_dir <- withr::local_tempdir()
+  maybe_install_linux_v6_runtime(
+    "v26.10.0",
+    list(os = "linux", arch = "x64"),
+    empty_dir
+  )
+  expect_equal(calls, 2L)
+})
+
 test_that("maybe_install_macos_v6_runtime only runs on macOS for v6+", {
   platform_linux <- list(os = "linux", arch = "x64")
   expect_silent(

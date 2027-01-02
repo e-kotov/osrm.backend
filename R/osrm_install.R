@@ -1592,6 +1592,207 @@ maybe_install_windows_v6_runtime <- function(
 }
 
 #' @noRd
+read_elf_needed_libs <- function(path) {
+  if (!is.character(path) || length(path) != 1L || !file.exists(path) || dir.exists(path)) {
+    return(NULL)
+  }
+
+  file_size <- file.info(path)$size
+  if (is.na(file_size) || file_size < 52) {
+    return(NULL)
+  }
+
+  read_uint <- function(buf, offset, nbytes, little) {
+    vals <- as.numeric(buf[(offset + 1L):(offset + nbytes)])
+    weights <- if (little) {
+      256^(seq_len(nbytes) - 1)
+    } else {
+      256^(rev(seq_len(nbytes)) - 1)
+    }
+    sum(vals * weights)
+  }
+
+  tryCatch(
+    {
+      con <- file(path, "rb")
+      on.exit(close(con), add = TRUE)
+
+      hdr <- readBin(con, what = "raw", n = 64L)
+      if (
+        length(hdr) < 52L ||
+          !identical(hdr[1L:4L], as.raw(c(0x7f, 0x45, 0x4c, 0x46)))
+      ) {
+        return(NULL)
+      }
+
+      ei_class <- as.integer(hdr[5L])
+      ei_data <- as.integer(hdr[6L])
+      if (!(ei_class %in% c(1L, 2L)) || !(ei_data %in% c(1L, 2L))) {
+        return(NULL)
+      }
+      little <- (ei_data == 1L)
+
+      if (ei_class == 2L) {
+        if (length(hdr) < 64L) {
+          return(NULL)
+        }
+        e_shoff <- read_uint(hdr, 40L, 8L, little)
+        e_shentsize <- read_uint(hdr, 58L, 2L, little)
+        e_shnum <- read_uint(hdr, 60L, 2L, little)
+        min_sh_size <- 64L
+        dyn_entry_size <- 16L
+        off_pos <- 24L
+        size_pos <- 32L
+        link_pos <- 40L
+        field_bytes <- 8L
+      } else {
+        e_shoff <- read_uint(hdr, 32L, 4L, little)
+        e_shentsize <- read_uint(hdr, 46L, 2L, little)
+        e_shnum <- read_uint(hdr, 48L, 2L, little)
+        min_sh_size <- 40L
+        dyn_entry_size <- 8L
+        off_pos <- 16L
+        size_pos <- 20L
+        link_pos <- 24L
+        field_bytes <- 4L
+      }
+
+      total_sh_bytes <- e_shnum * e_shentsize
+      if (
+        e_shnum == 0 ||
+          e_shoff == 0 ||
+          e_shentsize < min_sh_size ||
+          total_sh_bytes > .Machine$integer.max ||
+          (e_shoff + total_sh_bytes) > file_size
+      ) {
+        return(NULL)
+      }
+
+      seek(con, where = e_shoff, origin = "start")
+      sh_bytes <- readBin(con, what = "raw", n = as.integer(total_sh_bytes))
+      if (length(sh_bytes) != total_sh_bytes) {
+        return(NULL)
+      }
+
+      dyn_indices <- integer(0)
+      for (i in seq_len(e_shnum) - 1) {
+        sh_base <- i * e_shentsize
+        sh_type <- read_uint(sh_bytes, sh_base + 4L, 4L, little)
+        if (sh_type == 6) {
+          dyn_indices <- c(dyn_indices, as.integer(i))
+        }
+      }
+
+      if (!length(dyn_indices)) {
+        return(character(0))
+      }
+
+      needed <- character(0)
+      for (idx in dyn_indices) {
+        sh_base <- idx * e_shentsize
+        sh_offset <- read_uint(sh_bytes, sh_base + off_pos, field_bytes, little)
+        sh_size <- read_uint(sh_bytes, sh_base + size_pos, field_bytes, little)
+        sh_link <- read_uint(sh_bytes, sh_base + link_pos, 4L, little)
+
+        if (
+          sh_link < 0 ||
+            sh_link >= e_shnum ||
+            sh_size > .Machine$integer.max ||
+            (sh_offset + sh_size) > file_size
+        ) {
+          return(NULL)
+        }
+
+        if (sh_size == 0) {
+          next
+        }
+
+        str_base <- sh_link * e_shentsize
+        str_type <- read_uint(sh_bytes, str_base + 4L, 4L, little)
+        if (str_type != 3) {
+          return(NULL)
+        }
+        str_off <- read_uint(sh_bytes, str_base + off_pos, field_bytes, little)
+        str_size <- read_uint(sh_bytes, str_base + size_pos, field_bytes, little)
+        if (
+          str_size <= 0 ||
+            str_size > .Machine$integer.max ||
+            (str_off + str_size) > file_size
+        ) {
+          return(NULL)
+        }
+
+        seek(con, where = str_off, origin = "start")
+        dynstr <- readBin(con, what = "raw", n = as.integer(str_size))
+        if (length(dynstr) != str_size) {
+          return(NULL)
+        }
+
+        seek(con, where = sh_offset, origin = "start")
+        dyn_bytes <- readBin(con, what = "raw", n = as.integer(sh_size))
+        if (length(dyn_bytes) != sh_size) {
+          return(NULL)
+        }
+
+        pos <- 0
+        while (pos + dyn_entry_size <= length(dyn_bytes)) {
+          d_tag <- read_uint(dyn_bytes, pos, field_bytes, little)
+          d_val <- read_uint(dyn_bytes, pos + field_bytes, field_bytes, little)
+          if (d_tag == 0) {
+            break
+          }
+          if (d_tag == 1 && d_val >= 0 && d_val < length(dynstr)) {
+            start_idx <- d_val + 1L
+            rel_nul <- which(dynstr[start_idx:length(dynstr)] == as.raw(0x00))
+            if (length(rel_nul) > 0L && rel_nul[1L] > 1L) {
+              end_idx <- start_idx + rel_nul[1L] - 2L
+              needed <- c(needed, rawToChar(dynstr[start_idx:end_idx]))
+            }
+          }
+          pos <- pos + dyn_entry_size
+        }
+      }
+
+      unique(needed)
+    },
+    error = function(e) NULL
+  )
+}
+
+#' @noRd
+linux_binaries_need_tbb <- function(dest_dir) {
+  if (!is.character(dest_dir) || length(dest_dir) != 1L || !dir.exists(dest_dir)) {
+    return(NA)
+  }
+
+  bins <- list.files(
+    dest_dir,
+    pattern = "^osrm-(routed|extract|contract|partition|customize|datastore|components)$",
+    full.names = TRUE,
+    ignore.case = TRUE
+  )
+  bins <- bins[!dir.exists(bins)]
+  if (!length(bins)) {
+    return(NA)
+  }
+
+  any_unparsed <- FALSE
+  for (bin in bins) {
+    needed <- read_elf_needed_libs(bin)
+    if (is.null(needed)) {
+      any_unparsed <- TRUE
+    } else if (any(grepl("^libtbb", needed, ignore.case = TRUE))) {
+      return(TRUE)
+    }
+  }
+
+  if (any_unparsed) {
+    return(NA)
+  }
+  FALSE
+}
+
+#' @noRd
 maybe_install_linux_v6_runtime <- function(
   version,
   platform,
@@ -1609,6 +1810,10 @@ maybe_install_linux_v6_runtime <- function(
   }
 
   if (!version_at_least(version, "v6.0.0")) {
+    return(invisible(NULL))
+  }
+
+  if (isFALSE(linux_binaries_need_tbb(dest_dir))) {
     return(invisible(NULL))
   }
 
