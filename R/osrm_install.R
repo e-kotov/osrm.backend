@@ -1614,7 +1614,7 @@ read_elf_needed_libs <- function(path) {
 
   tryCatch(
     {
-      con <- file(path, "rb")
+      con <- suppressWarnings(file(path, "rb"))
       on.exit(close(con), add = TRUE)
 
       hdr <- readBin(con, what = "raw", n = 64L)
@@ -1741,10 +1741,16 @@ read_elf_needed_libs <- function(path) {
           if (d_tag == 0) {
             break
           }
-          if (d_tag == 1 && d_val >= 0 && d_val < length(dynstr)) {
+          if (d_tag == 1) {
+            if (d_val < 0 || d_val >= length(dynstr)) {
+              return(NULL)
+            }
             start_idx <- d_val + 1L
             rel_nul <- which(dynstr[start_idx:length(dynstr)] == as.raw(0x00))
-            if (length(rel_nul) > 0L && rel_nul[1L] > 1L) {
+            if (!length(rel_nul)) {
+              return(NULL)
+            }
+            if (rel_nul[1L] > 1L) {
               end_idx <- start_idx + rel_nul[1L] - 2L
               needed <- c(needed, rawToChar(dynstr[start_idx:end_idx]))
             }
@@ -1781,7 +1787,7 @@ linux_binaries_need_tbb <- function(dest_dir) {
     needed <- read_elf_needed_libs(bin)
     if (is.null(needed)) {
       any_unparsed <- TRUE
-    } else if (any(grepl("^libtbb", needed, ignore.case = TRUE))) {
+    } else if (any(grepl("^libtbb", needed, ignore.case = TRUE, useBytes = TRUE))) {
       return(TRUE)
     }
   }

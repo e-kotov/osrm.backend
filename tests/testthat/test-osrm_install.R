@@ -623,7 +623,14 @@ write_synthetic_elf <- function(
   path,
   needed_libs = character(),
   class = 2L,
-  endian = "little"
+  endian = "little",
+  after_null_libs = character(),
+  past_size_libs = character(),
+  strtab_type = 3,
+  terminate_dynstr = TRUE,
+  bad_needed_offset = NULL,
+  zero_shnum = FALSE,
+  dyn_size_override = NULL
 ) {
   little <- identical(endian, "little")
   pack_uint <- function(val, nbytes) {
@@ -658,22 +665,42 @@ write_synthetic_elf <- function(
     sh
   }
 
-  if (is.null(needed_libs)) {
+  if (isTRUE(zero_shnum)) {
+    body <- raw(0)
+    sh_table <- raw(0)
+    shnum <- 0L
+  } else if (is.null(needed_libs)) {
     body <- raw(0)
     sh_table <- make_sh(0)
     shnum <- 1L
   } else {
     dynstr <- as.raw(0x00)
-    offsets <- numeric(length(needed_libs))
-    for (i in seq_along(needed_libs)) {
-      offsets[i] <- length(dynstr)
-      dynstr <- c(dynstr, charToRaw(needed_libs[i]), as.raw(0x00))
+    add_str <- function(s) {
+      off <- length(dynstr)
+      dynstr <<- c(dynstr, charToRaw(s), as.raw(0x00))
+      off
+    }
+    offsets <- vapply(needed_libs, add_str, numeric(1), USE.NAMES = FALSE)
+    after_offsets <- vapply(
+      after_null_libs,
+      add_str,
+      numeric(1),
+      USE.NAMES = FALSE
+    )
+    past_offsets <- vapply(
+      past_size_libs,
+      add_str,
+      numeric(1),
+      USE.NAMES = FALSE
+    )
+    if (!isTRUE(terminate_dynstr) && length(dynstr) > 1L) {
+      dynstr <- dynstr[-length(dynstr)]
     }
 
-    # Include a high-bit tag (DT_GNU_HASH = 0x6ffffef5) before DT_NEEDED entries
-    # to confirm unsigned tag decoding does not misinterpret it as DT_NULL/DT_NEEDED.
+    # Include a tag with bit 31 set (0x80000001) before DT_NEEDED entries to
+    # confirm unsigned integer decoding handles high-bit tags properly.
     dyn_entries <- list(
-      c(pack_uint(1879047925, field_bytes), pack_uint(0, field_bytes))
+      c(pack_uint(2147483649, field_bytes), pack_uint(0, field_bytes))
     )
     for (off in offsets) {
       dyn_entries[[length(dyn_entries) + 1L]] <- c(
@@ -681,24 +708,65 @@ write_synthetic_elf <- function(
         pack_uint(off, field_bytes)
       )
     }
-    dyn_entries[[length(dyn_entries) + 1L]] <- c(
-      pack_uint(0, field_bytes),
-      pack_uint(0, field_bytes)
-    )
+    if (!is.null(bad_needed_offset)) {
+      dyn_entries[[length(dyn_entries) + 1L]] <- c(
+        pack_uint(1, field_bytes),
+        pack_uint(bad_needed_offset, field_bytes)
+      )
+    }
+    if (!length(past_offsets)) {
+      dyn_entries[[length(dyn_entries) + 1L]] <- c(
+        pack_uint(0, field_bytes),
+        pack_uint(0, field_bytes)
+      )
+    }
+    for (off in after_offsets) {
+      dyn_entries[[length(dyn_entries) + 1L]] <- c(
+        pack_uint(1, field_bytes),
+        pack_uint(off, field_bytes)
+      )
+    }
     dyn_bytes <- unlist(dyn_entries, use.names = FALSE)
+    declared_dyn_size <- if (is.null(dyn_size_override)) {
+      length(dyn_bytes)
+    } else {
+      dyn_size_override
+    }
+
+    extra_dyn <- raw(0)
+    if (length(past_offsets)) {
+      extra_entries <- lapply(past_offsets, function(off) {
+        c(pack_uint(1, field_bytes), pack_uint(off, field_bytes))
+      })
+      extra_entries[[length(extra_entries) + 1L]] <- c(
+        pack_uint(0, field_bytes),
+        pack_uint(0, field_bytes)
+      )
+      extra_dyn <- unlist(extra_entries, use.names = FALSE)
+    }
 
     dynstr_off <- hdr_size
     dyn_off <- dynstr_off + length(dynstr)
-    body <- c(dynstr, dyn_bytes)
+    body <- c(dynstr, dyn_bytes, extra_dyn)
     sh_table <- c(
       make_sh(0),
-      make_sh(6, sh_offset = dyn_off, sh_size = length(dyn_bytes), sh_link = 2),
-      make_sh(3, sh_offset = dynstr_off, sh_size = length(dynstr), sh_link = 0)
+      make_sh(
+        6,
+        sh_offset = dyn_off,
+        sh_size = declared_dyn_size,
+        sh_link = 2
+      ),
+      make_sh(
+        strtab_type,
+        sh_offset = dynstr_off,
+        sh_size = length(dynstr),
+        sh_link = 0
+      )
     )
     shnum <- 3L
   }
 
-  shoff <- hdr_size + length(body)
+  shoff <- if (shnum == 0L) 0 else hdr_size + length(body)
   hdr <- raw(hdr_size)
   hdr[1L:4L] <- as.raw(c(0x7f, 0x45, 0x4c, 0x46))
   hdr[5L] <- as.raw(class)
@@ -762,6 +830,14 @@ test_that("read_elf_needed_libs parses ELF variants and rejects invalid files", 
     c("libtbbmalloc.so.2", "libc.so.6")
   )
 
+  elf32_be <- write_synthetic_elf(
+    file.path(tmp_dir, "elf32_be"),
+    c("libtbb.so.12", "libc.so.6"),
+    class = 1L,
+    endian = "big"
+  )
+  expect_equal(read_elf_needed_libs(elf32_be), c("libtbb.so.12", "libc.so.6"))
+
   elf64_be <- write_synthetic_elf(
     file.path(tmp_dir, "elf64_be"),
     c("libtbb.so.12", "libc.so.6"),
@@ -769,6 +845,71 @@ test_that("read_elf_needed_libs parses ELF variants and rejects invalid files", 
     endian = "big"
   )
   expect_equal(read_elf_needed_libs(elf64_be), c("libtbb.so.12", "libc.so.6"))
+
+  # Entries after DT_NULL must be ignored
+  elf64_after_null <- write_synthetic_elf(
+    file.path(tmp_dir, "elf64_after_null"),
+    needed_libs = c("libc.so.6"),
+    after_null_libs = c("libtbb.so.12")
+  )
+  expect_equal(read_elf_needed_libs(elf64_after_null), "libc.so.6")
+
+  # Entries past sh_size must be ignored (checks exact section size on ELF32 & ELF64)
+  elf64_past_size <- write_synthetic_elf(
+    file.path(tmp_dir, "elf64_past_size"),
+    needed_libs = c("libc.so.6"),
+    past_size_libs = c("libtbb.so.12"),
+    class = 2L
+  )
+  expect_equal(read_elf_needed_libs(elf64_past_size), "libc.so.6")
+
+  elf32_past_size <- write_synthetic_elf(
+    file.path(tmp_dir, "elf32_past_size"),
+    needed_libs = c("libc.so.6"),
+    past_size_libs = c("libtbb.so.12"),
+    class = 1L
+  )
+  expect_equal(read_elf_needed_libs(elf32_past_size), "libc.so.6")
+
+  # Malformed / truncated / stripped ELF files must return NULL (conservative fallback)
+  elf_bad_offset <- write_synthetic_elf(
+    file.path(tmp_dir, "elf_bad_offset"),
+    needed_libs = c("libc.so.6"),
+    bad_needed_offset = 9999
+  )
+  expect_null(read_elf_needed_libs(elf_bad_offset))
+
+  elf_unterminated <- write_synthetic_elf(
+    file.path(tmp_dir, "elf_unterminated"),
+    needed_libs = c("libc.so.6"),
+    terminate_dynstr = FALSE
+  )
+  expect_null(read_elf_needed_libs(elf_unterminated))
+
+  elf_wrong_strtab <- write_synthetic_elf(
+    file.path(tmp_dir, "elf_wrong_strtab"),
+    needed_libs = c("libc.so.6"),
+    strtab_type = 1
+  )
+  expect_null(read_elf_needed_libs(elf_wrong_strtab))
+
+  elf_oversized_dyn <- write_synthetic_elf(
+    file.path(tmp_dir, "elf_oversized_dyn"),
+    needed_libs = c("libc.so.6"),
+    dyn_size_override = 10000
+  )
+  expect_null(read_elf_needed_libs(elf_oversized_dyn))
+
+  elf_zero_shnum <- write_synthetic_elf(
+    file.path(tmp_dir, "elf_zero_shnum"),
+    zero_shnum = TRUE
+  )
+  expect_null(read_elf_needed_libs(elf_zero_shnum))
+
+  trunc_path <- file.path(tmp_dir, "elf_truncated")
+  raw_valid <- readBin(elf64_tbb, "raw", n = file.info(elf64_tbb)$size)
+  writeBin(raw_valid[seq_len(length(raw_valid) - 10L)], trunc_path)
+  expect_null(read_elf_needed_libs(trunc_path))
 
   not_elf <- file.path(tmp_dir, "not_elf.txt")
   writeLines("not an elf binary", not_elf)
@@ -801,6 +942,14 @@ test_that("linux_binaries_need_tbb classifies binary directories correctly", {
   invalid_dir <- withr::local_tempdir()
   writeLines("not an elf", file.path(invalid_dir, "osrm-routed"))
   expect_identical(linux_binaries_need_tbb(invalid_dir), NA)
+
+  malformed_elf_dir <- withr::local_tempdir()
+  write_synthetic_elf(
+    file.path(malformed_elf_dir, "osrm-routed"),
+    needed_libs = c("libc.so.6"),
+    bad_needed_offset = 9999
+  )
+  expect_identical(linux_binaries_need_tbb(malformed_elf_dir), NA)
 })
 
 test_that("maybe_install_linux_v6_runtime skips TBB fetch when binaries do not link libtbb", {
